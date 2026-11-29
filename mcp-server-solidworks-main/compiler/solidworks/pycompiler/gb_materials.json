@@ -1,0 +1,1142 @@
+[
+  {
+    "canonical_gb": "45钢",
+    "aliases": [
+      "45",
+      "45#",
+      "45#钢",
+      "S45C",
+      "C45",
+      "AISI 1045",
+      "45号钢",
+      "45号",
+      "优质碳素结构钢45"
+    ],
+    "category": "carbon_steel",
+    "category_zh": "碳素结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 699-2015（牌号）；钢典型密度 7.85 g/cm³，与 SolidWorks AISI 1045 一致",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.0503 (C45)",
+        "name_zh": "1.0503 (C45)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "AISI 1045 Steel, cold drawn",
+        "name_zh": "AISI 1045 钢，冷拔",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Plain Carbon Steel",
+        "name_zh": "普通碳钢",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "GB/T 699 中碳优质结构钢；AISI 1045 与 DIN C45 均为同级别常用对照。密度取钢的典型值 7.85。"
+  },
+  {
+    "canonical_gb": "Q235A",
+    "aliases": [
+      "Q235",
+      "Q235A钢",
+      "A36",
+      "S235JR",
+      "Q235B",
+      "Q235-A",
+      "Q235-B",
+      "Q235B钢",
+      "Q235钢"
+    ],
+    "category": "carbon_steel",
+    "category_zh": "碳素结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 700-2006（牌号）；碳素结构钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.0038 (S235JRG2)",
+        "name_zh": "1.0038 (S235JRG2)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "ASTM A36 Steel",
+        "name_zh": "ASTM A36 钢",
+        "locale_invariant": false,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Plain Carbon Steel",
+        "name_zh": "普通碳钢",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "默认英文库无 Q235A；ASTM A36 / S235JRG2 为近似对照，待核对。密度按碳素结构钢 7.85。"
+  },
+  {
+    "canonical_gb": "20钢",
+    "aliases": [
+      "20",
+      "20#",
+      "20#钢",
+      "S20C",
+      "C22",
+      "AISI 1020",
+      "20号钢",
+      "20号"
+    ],
+    "category": "carbon_steel",
+    "category_zh": "碳素结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 699-2015（牌号）；低碳钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "AISI 1020",
+        "name_zh": "AISI 1020",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.0402 (C22)",
+        "name_zh": "1.0402 (C22)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "AISI 1020 / C22 为近似低碳钢牌号，待核对。SolidWorks 的 AISI 1020 密度标 7.90，本表取手册值 7.85。"
+  },
+  {
+    "canonical_gb": "35钢",
+    "aliases": [
+      "35",
+      "35#",
+      "35#钢",
+      "S35C",
+      "C35",
+      "35号钢",
+      "35号"
+    ],
+    "category": "carbon_steel",
+    "category_zh": "碳素结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 699-2015（牌号）；中碳钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.0501 (C35)",
+        "name_zh": "1.0501 (C35)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "AISI 1035 Steel (SS)",
+        "name_zh": "AISI 1035 钢 (SS)",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "AISI 1035 / C35 为近似对照，待核对。密度取中碳钢 7.85。"
+  },
+  {
+    "canonical_gb": "Q345B",
+    "aliases": [
+      "Q345",
+      "Q355B",
+      "S355JR",
+      "Q345A",
+      "Q355",
+      "Q355A",
+      "16Mn",
+      "Q345钢"
+    ],
+    "category": "low_alloy_steel",
+    "category_zh": "低合金高强度结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 1591-2008（Q345B 旧牌号）；低合金钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.0045 (S355JR)",
+        "name_zh": "1.0045 (S355JR)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "Q345B 为旧牌号，新标准对应 Q355B；S355JR 为近似牌号，待核对。"
+  },
+  {
+    "canonical_gb": "65Mn",
+    "aliases": [
+      "65锰",
+      "65Mn弹簧钢"
+    ],
+    "category": "spring_steel",
+    "category_zh": "弹簧钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 1222-2016（牌号）；弹簧钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.0601 (C60)",
+        "name_zh": "1.0601 (C60)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "默认库无 65Mn；C60 仅碳含量接近、Mn 含量偏低，待核对。密度取弹簧钢 7.85。"
+  },
+  {
+    "canonical_gb": "20CrMnTi",
+    "aliases": [
+      "20CrMnTiH",
+      "20CrMnTi齿轮钢"
+    ],
+    "category": "alloy_steel",
+    "category_zh": "渗碳合金结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 3077-2015（牌号）；合金结构钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.7147 (20MnCr5)",
+        "name_zh": "1.7147 (20MnCr5)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.7131 (16MnCr5)",
+        "name_zh": "1.7131 (16MnCr5)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "默认库无 20CrMnTi；20MnCr5 / 16MnCr5 为同类渗碳钢近似，待核对。密度取合金钢 7.85。"
+  },
+  {
+    "canonical_gb": "40Cr",
+    "aliases": [
+      "40铬",
+      "41Cr4",
+      "AISI 5140",
+      "SCr440",
+      "40Cr钢"
+    ],
+    "category": "alloy_steel",
+    "category_zh": "合金结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 3077-2015（牌号）；合金结构钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.7035 (41Cr4)",
+        "name_zh": "1.7035 (41Cr4)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "41Cr4（DIN）为 40Cr 的等效牌号；SolidWorks 主库无 AISI 5140。密度取合金钢 7.85。"
+  },
+  {
+    "canonical_gb": "42CrMo",
+    "aliases": [
+      "42CrMo4",
+      "AISI 4140",
+      "SCM440",
+      "42CrMo钢",
+      "42CrMoA"
+    ],
+    "category": "alloy_steel",
+    "category_zh": "合金结构钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 3077-2015（牌号）；合金结构钢典型密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.7225 (42CrMo4)",
+        "name_zh": "1.7225 (42CrMo4)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "42CrMo4（DIN）为 42CrMo 的等效牌号；主库无 AISI 4140。密度取合金钢 7.85。"
+  },
+  {
+    "canonical_gb": "Cr12MoV",
+    "aliases": [
+      "Cr12MoV模具钢",
+      "高铬冷作模具钢"
+    ],
+    "category": "tool_steel",
+    "category_zh": "冷作模具钢",
+    "density_g_cm3": 7.7,
+    "density_source": "GB/T 1298-2014（牌号）；Cr12MoV 典型密度 7.70 g/cm³（Total Materia 给 7.61–8.1，取常用值）",
+    "sw_candidates": [],
+    "note": "默认英文库无 Cr12MoV / D2 / 1.2379，sw_candidates 留空，待核对。密度取高铬冷作模具钢常用值 7.70。"
+  },
+  {
+    "canonical_gb": "4Cr5MoSiV1",
+    "aliases": [
+      "H13",
+      "1.2344",
+      "SKD61",
+      "AISI H13"
+    ],
+    "category": "tool_steel",
+    "category_zh": "热作模具钢",
+    "density_g_cm3": 7.8,
+    "density_source": "GB/T 1299-2014（牌号）；H13 典型密度 7.80 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.2343 (X38CrMoV5-1)",
+        "name_zh": "1.2343 (X38CrMoV5-1)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "默认库无 1.2344（H13）；1.2343（X38CrMoV5-1）为同系列近似，待核对。密度取 7.80。"
+  },
+  {
+    "canonical_gb": "3Cr13",
+    "aliases": [
+      "30Cr13",
+      "420",
+      "SUS420J2",
+      "1.4021"
+    ],
+    "category": "stainless_steel",
+    "category_zh": "马氏体不锈钢",
+    "density_g_cm3": 7.74,
+    "density_source": "GB/T 1220-2007（牌号）；3Cr13 物理性能表 7.74 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.4021 (X20Cr13)",
+        "name_zh": "1.4021 (X20Cr13)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "1.4021（X20Cr13）碳含量低于 3Cr13，属同系列近似，待核对。密度取 3Cr13 物理性能表 7.74。"
+  },
+  {
+    "canonical_gb": "GCr15",
+    "aliases": [
+      "100Cr6",
+      "52100",
+      "SUJ2",
+      "1.3505"
+    ],
+    "category": "bearing_steel",
+    "category_zh": "高碳铬轴承钢",
+    "density_g_cm3": 7.83,
+    "density_source": "GB/T 18254-2016（牌号）；GCr15 典型密度 7.83 g/cm³",
+    "sw_candidates": [],
+    "note": "默认英文库无 GCr15 / 100Cr6 / 52100，sw_candidates 留空，待核对。密度取 7.83。"
+  },
+  {
+    "canonical_gb": "HT150",
+    "aliases": [
+      "HT15-33",
+      "灰铸铁150"
+    ],
+    "category": "gray_cast_iron",
+    "category_zh": "灰铸铁",
+    "density_g_cm3": 7.2,
+    "density_source": "GB/T 9439（牌号）；灰铸铁 ≤HT200 取 7.20 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.6015 (EN-GJL-150)",
+        "name_zh": "0.6015 (EN-GJL-150)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Gray Cast Iron",
+        "name_zh": "灰铸铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "0.6015（EN-GJL-150）为 DIN 对应牌号；主库 Gray Cast Iron 不区分牌号。密度按灰铸铁 ≤HT200 取 7.20。"
+  },
+  {
+    "canonical_gb": "HT200",
+    "aliases": [
+      "HT20-40",
+      "灰铸铁200"
+    ],
+    "category": "gray_cast_iron",
+    "category_zh": "灰铸铁",
+    "density_g_cm3": 7.2,
+    "density_source": "GB/T 9439（牌号）；灰铸铁 ≤HT200 取 7.20 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.6020 (EN-GJL-200)",
+        "name_zh": "0.6020 (EN-GJL-200)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Gray Cast Iron",
+        "name_zh": "灰铸铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "0.6020（EN-GJL-200）为 DIN 对应牌号；密度按灰铸铁 ≤HT200 取 7.20。"
+  },
+  {
+    "canonical_gb": "HT250",
+    "aliases": [
+      "HT25-47",
+      "灰铸铁250"
+    ],
+    "category": "gray_cast_iron",
+    "category_zh": "灰铸铁",
+    "density_g_cm3": 7.3,
+    "density_source": "GB/T 9439（牌号）；灰铸铁 ≥HT250 取 7.30 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.6025 (EN-GJL-250)",
+        "name_zh": "0.6025 (EN-GJL-250)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Gray Cast Iron",
+        "name_zh": "灰铸铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "0.6025（EN-GJL-250）为 DIN 对应牌号；密度按灰铸铁 ≥HT250 取 7.30（DIN 库标 7.25）。"
+  },
+  {
+    "canonical_gb": "HT300",
+    "aliases": [
+      "HT30-54",
+      "灰铸铁300"
+    ],
+    "category": "gray_cast_iron",
+    "category_zh": "灰铸铁",
+    "density_g_cm3": 7.3,
+    "density_source": "GB/T 9439（牌号）；灰铸铁 ≥HT250 取 7.30 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.6030 (EN-GJL-300)",
+        "name_zh": "0.6030 (EN-GJL-300)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Gray Cast Iron",
+        "name_zh": "灰铸铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "0.6030（EN-GJL-300）为 DIN 对应牌号；密度取 7.30。"
+  },
+  {
+    "canonical_gb": "QT450-10",
+    "aliases": [
+      "QT450",
+      "球墨铸铁450-10"
+    ],
+    "category": "ductile_iron",
+    "category_zh": "球墨铸铁",
+    "density_g_cm3": 7.1,
+    "density_source": "GB/T 1348-2019（牌号）；QT450-10 密度 7.10 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.7040 (EN-GJS-400-15)",
+        "name_zh": "0.7040 (EN-GJS-400-15)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Ductile Iron",
+        "name_zh": "延性铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "默认库无 QT450-10；Ductile Iron / EN-GJS-400-15 为近似，待核对。密度取 7.10。"
+  },
+  {
+    "canonical_gb": "QT600-3",
+    "aliases": [
+      "QT600",
+      "球墨铸铁600-3"
+    ],
+    "category": "ductile_iron",
+    "category_zh": "球墨铸铁",
+    "density_g_cm3": 7.3,
+    "density_source": "GB/T 1348-2019（牌号）；QT600-3 密度 7.30 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.7060 (EN-GJS-600-3)",
+        "name_zh": "0.7060 (EN-GJS-600-3)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Ductile Iron",
+        "name_zh": "延性铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "0.7060（EN-GJS-600-3）与 QT600-3 对应；主库 Ductile Iron 为通用牌号。密度取 7.30。"
+  },
+  {
+    "canonical_gb": "ZG230-450",
+    "aliases": [
+      "ZG230-450H",
+      "铸钢230-450"
+    ],
+    "category": "cast_steel",
+    "category_zh": "铸钢",
+    "density_g_cm3": 7.85,
+    "density_source": "GB/T 11352-2009（牌号）；ZG230-450 密度 7.85 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "Cast Carbon Steel",
+        "name_zh": "铸造碳钢",
+        "locale_invariant": false,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "默认库无 ZG230-450；主库 Cast Carbon Steel（铸造碳钢）为近似对照。注意 DIN 库 1.0446 (G230) 官方密度误标为 7.25 g/cm³，已剔除。"
+  },
+  {
+    "canonical_gb": "06Cr19Ni10",
+    "aliases": [
+      "304",
+      "0Cr18Ni9",
+      "S30408",
+      "SUS304",
+      "AISI 304",
+      "304不锈钢",
+      "不锈钢304",
+      "18-8"
+    ],
+    "category": "stainless_steel",
+    "category_zh": "奥氏体不锈钢",
+    "density_g_cm3": 7.93,
+    "density_source": "GB/T 20878-2007（牌号）；304 典型密度 7.93 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "AISI 304",
+        "name_zh": "AISI 304",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.4301 (X5CrNi18-10)",
+        "name_zh": "1.4301 (X5CrNi18-10)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "GB 牌号 06Cr19Ni10（旧 0Cr18Ni9）；AISI 304 / 1.4301 对应。密度取 7.93；SolidWorks AISI 304 标 8.00。"
+  },
+  {
+    "canonical_gb": "022Cr17Ni12Mo2",
+    "aliases": [
+      "316L",
+      "00Cr17Ni14Mo2",
+      "S31603",
+      "SUS316L",
+      "AISI 316L",
+      "316L不锈钢",
+      "不锈钢316L",
+      "06Cr17Ni12Mo2"
+    ],
+    "category": "stainless_steel",
+    "category_zh": "奥氏体不锈钢",
+    "density_g_cm3": 7.98,
+    "density_source": "GB/T 20878-2007（牌号）；316L 典型密度 7.98 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.4404 (X2CrNiMo17-12-2)",
+        "name_zh": "1.4404 (X2CrNiMo17-12-2)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "AISI Type 316L stainless steel",
+        "name_zh": "AISI 类型 316L 不锈钢",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "GB 牌号 022Cr17Ni12Mo2；AISI 316L / 1.4404 对应。密度取 7.98；SolidWorks 标 8.027。"
+  },
+  {
+    "canonical_gb": "022Cr22Ni5Mo3N",
+    "aliases": [
+      "2205",
+      "022Cr23Ni5Mo3N",
+      "S31803",
+      "S32205",
+      "1.4462",
+      "双相钢2205"
+    ],
+    "category": "stainless_steel",
+    "category_zh": "双相不锈钢",
+    "density_g_cm3": 7.8,
+    "density_source": "GB/T 21833（牌号）；2205 典型密度 7.80 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "1.4462 (X2CrNiMoN22-5-3)",
+        "name_zh": "1.4462 (X2CrNiMoN22-5-3)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "GB 近似牌号 022Cr22Ni5Mo3N；2205 也常对应 022Cr23Ni5Mo3N / S32205。密度取 7.80。"
+  },
+  {
+    "canonical_gb": "6061",
+    "aliases": [
+      "LD30",
+      "AlMg1SiCu",
+      "6061-T6",
+      "6061铝合金",
+      "铝合金6061",
+      "Al6061"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.7,
+    "density_source": "GB/T 3190-2020（牌号）；6061 典型密度 2.70 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "6061-T6 (SS)",
+        "name_zh": "6061-T6 (SS)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "6061 Alloy",
+        "name_zh": "6061 合金",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "6061-T6 为常用状态；GB 旧牌号 LD30。密度取 2.70。"
+  },
+  {
+    "canonical_gb": "6063",
+    "aliases": [
+      "LD31",
+      "AlMg0.7Si",
+      "6063-T5",
+      "6063铝合金",
+      "铝合金6063",
+      "Al6063"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.7,
+    "density_source": "GB/T 3190-2020（牌号）；6063 典型密度 2.70 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "6063-T5",
+        "name_zh": "6063-T5",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "6063-T6",
+        "name_zh": "6063-T6",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "6063-T5 为常用挤压态；GB 旧牌号 LD31。密度取 2.70。"
+  },
+  {
+    "canonical_gb": "7075",
+    "aliases": [
+      "7A09",
+      "AlZn5.5MgCu",
+      "7075-T6",
+      "7075铝合金",
+      "铝合金7075",
+      "Al7075",
+      "超硬铝7A09"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.81,
+    "density_source": "GB/T 3190-2020（牌号）；7075 典型密度 2.81 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "7075-T6 (SN)",
+        "name_zh": "7075-T6 (SN)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "7075-T6, Plate (SS)",
+        "name_zh": "7075-T6，板材(SS)",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "GB 常用牌号 7A09；7075-T6 为常用高强态。密度取 2.81。"
+  },
+  {
+    "canonical_gb": "2017",
+    "aliases": [
+      "2A11",
+      "LY11",
+      "2017A",
+      "EN AW-2017A"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.8,
+    "density_source": "GB/T 3190-2020（牌号）；2017 典型密度 2.80 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "3.1325 (EN-AW 2017A)",
+        "name_zh": "3.1325 (EN-AW 2017A)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "GB 对应牌号 2A11（旧 LY11）；主库无 2017，仅 DIN 库 3.1325（EN-AW 2017A）可对应。密度取 2.80。"
+  },
+  {
+    "canonical_gb": "5052",
+    "aliases": [
+      "LF2",
+      "AlMg2.5",
+      "5052-H32",
+      "5052铝合金",
+      "铝合金5052",
+      "Al5052"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.68,
+    "density_source": "GB/T 3190-2020（牌号）；5052 典型密度 2.68 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "5052-H32",
+        "name_zh": "5052-H32",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "GB 旧牌号 LF2；5052-H32 为常用状态。密度取 2.68。"
+  },
+  {
+    "canonical_gb": "2A12",
+    "aliases": [
+      "2024",
+      "LY12",
+      "AlCu4Mg1",
+      "2024-T4",
+      "2A12铝合金",
+      "硬铝2A12",
+      "LY12CZ"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.78,
+    "density_source": "GB/T 3190-2020（牌号）；2A12 典型密度 2.78 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "2024-T4",
+        "name_zh": "2024-T4",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "3.1355 (EN-AW 2024)",
+        "name_zh": "3.1355 (EN-AW 2024)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "2A12 对应 2024（旧 LY12）；2024-T4 为常用状态。密度取 2.78。"
+  },
+  {
+    "canonical_gb": "ZL102",
+    "aliases": [
+      "ZAlSi12",
+      "AlSi12",
+      "ZL102铝合金"
+    ],
+    "category": "cast_aluminum",
+    "category_zh": "铸造铝合金",
+    "density_g_cm3": 2.68,
+    "density_source": "GB/T 1173-2013（牌号）；ZL102 密度 2.68 g/cm³",
+    "sw_candidates": [],
+    "note": "ZAlSi12 为 GB 牌号；默认英文库无 ZL102 / AlSi12，sw_candidates 留空，待核对。密度取 2.68。"
+  },
+  {
+    "canonical_gb": "ZL105",
+    "aliases": [
+      "ZAlSi5Cu1Mg",
+      "AlSi5Cu1Mg"
+    ],
+    "category": "cast_aluminum",
+    "category_zh": "铸造铝合金",
+    "density_g_cm3": 2.68,
+    "density_source": "GB/T 1173-2013（牌号）；ZL105 密度 2.68 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "C355.0-T61 Permanent Mold cast (SS)",
+        "name_zh": "C355.0-T61 永久成型铸件 (SS)",
+        "locale_invariant": false,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "ZAlSi5Cu1Mg；C355.0-T61 为最接近的默认库铸造铝合金，待核对。密度取 2.68。"
+  },
+  {
+    "canonical_gb": "ADC12",
+    "aliases": [
+      "YZAlSi11Cu3",
+      "YL113",
+      "AlSi11Cu3",
+      "12号铝料",
+      "ADC-12",
+      "压铸铝ADC12"
+    ],
+    "category": "die_cast_aluminum",
+    "category_zh": "压铸铝合金",
+    "density_g_cm3": 2.74,
+    "density_source": "JIS H 5302（牌号）；ADC12 密度 2.74 g/cm³（Xometry 材料数据表）",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "AA380.0-F die",
+        "name_zh": "AA380.0-F 锻模",
+        "locale_invariant": false,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "JIS 压铸铝牌号，GB 近似 YZAlSi11Cu3 / YL113；AA380.0-F die 为最接近的默认库牌号，待核对。密度取 2.74（Xometry）。"
+  },
+  {
+    "canonical_gb": "H62",
+    "aliases": [
+      "CuZn38",
+      "C28000",
+      "H62黄铜"
+    ],
+    "category": "brass",
+    "category_zh": "黄铜",
+    "density_g_cm3": 8.43,
+    "density_source": "GB/T 5231-2012（牌号）；H62 典型密度 8.43 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "2.0321 (CuZn37)",
+        "name_zh": "2.0321 (CuZn37)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Brass",
+        "name_zh": "黄铜",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "CuZn38；DIN 的 CuZn37 / 主库 Brass 为近似，待核对。密度取 8.43。"
+  },
+  {
+    "canonical_gb": "H65",
+    "aliases": [
+      "CuZn35",
+      "C27000",
+      "H65黄铜"
+    ],
+    "category": "brass",
+    "category_zh": "黄铜",
+    "density_g_cm3": 8.5,
+    "density_source": "GB/T 5231-2012（牌号）；H65 典型密度 8.50 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "Brass",
+        "name_zh": "黄铜",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "CuZn35；默认库无 H65，Brass 仅为通用黄铜，待核对。密度取 8.50。"
+  },
+  {
+    "canonical_gb": "QSn6.5-0.1",
+    "aliases": [
+      "CuSn6",
+      "C5191",
+      "磷青铜6.5-0.1"
+    ],
+    "category": "bronze",
+    "category_zh": "锡青铜",
+    "density_g_cm3": 8.8,
+    "density_source": "GB/T 5231-2012（牌号）；QSn6.5-0.1 典型密度 8.80 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "2.1020 (CuSn6)",
+        "name_zh": "2.1020 (CuSn6)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "CuSn6（DIN）为近似牌号，待核对。密度取 8.80。"
+  },
+  {
+    "canonical_gb": "ABS",
+    "aliases": [
+      "丙烯腈-丁二烯-苯乙烯共聚物",
+      "ABS塑料"
+    ],
+    "category": "plastic",
+    "category_zh": "通用塑料",
+    "density_g_cm3": 1.04,
+    "density_source": "ISO 1183 / 厂家物性表；注塑级 ABS 典型密度 1.04 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "ABS",
+        "name_zh": "ABS",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "通用热塑性塑料；SolidWorks 库密度标 1.02，本表取注塑级典型值 1.04。"
+  },
+  {
+    "canonical_gb": "POM",
+    "aliases": [
+      "聚甲醛",
+      "Acetal",
+      "Delrin",
+      "POM-C"
+    ],
+    "category": "engineering_plastic",
+    "category_zh": "工程塑料",
+    "density_g_cm3": 1.41,
+    "density_source": "ISO 1183 / 厂家物性表；POM 典型密度 1.41 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "POM Acetal Copolymer",
+        "name_zh": "POM 乙缩醛共聚物",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "聚甲醛；POM Acetal Copolymer 为共聚甲醛库名。密度取 1.41（SolidWorks 标 1.39）。"
+  },
+  {
+    "canonical_gb": "PA6",
+    "aliases": [
+      "尼龙6",
+      "Nylon 6",
+      "聚酰胺6",
+      "PA6尼龙"
+    ],
+    "category": "engineering_plastic",
+    "category_zh": "工程塑料",
+    "density_g_cm3": 1.13,
+    "density_source": "ISO 1183 / 厂家物性表；PA6 典型密度 1.13 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "PA Type 6",
+        "name_zh": "PA 类型 6",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "尼龙 6；PA Type 6 对应。密度取 1.13（SolidWorks 标 1.12）。"
+  },
+  {
+    "canonical_gb": "PC",
+    "aliases": [
+      "聚碳酸酯",
+      "Polycarbonate",
+      "PC塑料"
+    ],
+    "category": "engineering_plastic",
+    "category_zh": "工程塑料",
+    "density_g_cm3": 1.2,
+    "density_source": "ISO 1183 / 厂家物性表；PC 典型密度 1.20 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "PC High Viscosity",
+        "name_zh": "PC 高粘度",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "聚碳酸酯；PC High Viscosity 为高黏度注塑级库名。密度取 1.20（SolidWorks 标 1.19）。"
+  },
+  {
+    "canonical_gb": "PTFE",
+    "aliases": [
+      "聚四氟乙烯",
+      "Teflon",
+      "铁氟龙",
+      "PTFE塑料"
+    ],
+    "category": "engineering_plastic",
+    "category_zh": "工程塑料",
+    "density_g_cm3": 2.2,
+    "density_source": "ISO 1183 / 厂家物性表；PTFE 典型密度 2.20 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "PTFE (general)",
+        "name_zh": "PTFE(普通)",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "聚四氟乙烯；PTFE (general) 对应。密度取 2.20；SolidWorks 库标 2.32 偏高，未采用。"
+  },
+  {
+    "canonical_gb": "QT500-7",
+    "aliases": [
+      "QT500",
+      "球墨铸铁500-7",
+      "EN-GJS-500-7"
+    ],
+    "category": "ductile_iron",
+    "category_zh": "球墨铸铁",
+    "density_g_cm3": 7.2,
+    "density_source": "GB/T 1348-2019（牌号）；QT500-7 常用工程密度 7.20 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "0.7050 (EN-GJS-500-7)",
+        "name_zh": "0.7050 (EN-GJS-500-7)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Ductile Iron",
+        "name_zh": "延性铁",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "0.7050 (EN-GJS-500-7) 为 DIN 等效牌号；密度取 7.20。"
+  },
+  {
+    "canonical_gb": "ZL104",
+    "aliases": [
+      "ZAlSi9Mg",
+      "AlSi9Mg",
+      "ZL104铝合金"
+    ],
+    "category": "cast_aluminum",
+    "category_zh": "铸造铝合金",
+    "density_g_cm3": 2.65,
+    "density_source": "GB/T 1173-2013（牌号）；ZL104 常用工程密度 2.65 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "AA356.0-F",
+        "name_zh": "AA356.0-F",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "356.0-T6 Permanent Mold cast (SS)",
+        "name_zh": "356.0-T6 永久成型铸件 (SS)",
+        "locale_invariant": false,
+        "match_kind": "approximate"
+      }
+    ],
+    "note": "ZAlSi9Mg；AA356.0-F / 356.0-T6 为默认库相近铸造铝硅镁合金对照。密度取 2.65。"
+  },
+  {
+    "canonical_gb": "H59",
+    "aliases": [
+      "CuZn40",
+      "H59黄铜"
+    ],
+    "category": "brass",
+    "category_zh": "黄铜",
+    "density_g_cm3": 8.4,
+    "density_source": "GB/T 5231-2012（牌号）；H59 常用工程密度 8.40 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "2.0367 (CuZn40)",
+        "name_zh": "2.0367 (CuZn40)",
+        "locale_invariant": true,
+        "match_kind": "approximate"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Brass",
+        "name_zh": "黄铜",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "DIN 2.0367 (CuZn40) 与 H59 铜锌比接近；密度取 8.40。"
+  }
+]
