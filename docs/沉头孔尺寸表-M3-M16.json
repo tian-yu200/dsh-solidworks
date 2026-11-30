@@ -1,0 +1,82 @@
+{
+  "title": "常用沉头孔尺寸表（M3–M16）",
+  "hole_type": "countersink",
+  "unit": "mm",
+  "standard_basis": {
+    "countersink": "GB/T 152.2-1988 表1（沉头螺钉及半沉头螺钉用沉孔）",
+    "through_hole": "GB/T 5277-1985 中等装配系列"
+  },
+  "screw_head_angle_deg": 90,
+  "cone_angle_tolerance_deg": "+0/-2",
+  "diameter_tolerance_band": "H13",
+  "rows": [
+    {
+      "thread": "M3",
+      "through_hole_d1_mm": 3.4,
+      "countersink_d2_mm": 6.4,
+      "countersink_depth_t_mm": 1.6
+    },
+    {
+      "thread": "M3.5",
+      "through_hole_d1_mm": 3.9,
+      "countersink_d2_mm": 8.4,
+      "countersink_depth_t_mm": 2.4
+    },
+    {
+      "thread": "M4",
+      "through_hole_d1_mm": 4.5,
+      "countersink_d2_mm": 9.6,
+      "countersink_depth_t_mm": 2.7
+    },
+    {
+      "thread": "M5",
+      "through_hole_d1_mm": 5.5,
+      "countersink_d2_mm": 10.6,
+      "countersink_depth_t_mm": 2.7
+    },
+    {
+      "thread": "M6",
+      "through_hole_d1_mm": 6.6,
+      "countersink_d2_mm": 12.8,
+      "countersink_depth_t_mm": 3.3
+    },
+    {
+      "thread": "M8",
+      "through_hole_d1_mm": 9.0,
+      "countersink_d2_mm": 17.6,
+      "countersink_depth_t_mm": 4.6
+    },
+    {
+      "thread": "M10",
+      "through_hole_d1_mm": 11.0,
+      "countersink_d2_mm": 20.3,
+      "countersink_depth_t_mm": 5.0
+    },
+    {
+      "thread": "M12",
+      "through_hole_d1_mm": 13.5,
+      "countersink_d2_mm": 24.4,
+      "countersink_depth_t_mm": 6.0
+    },
+    {
+      "thread": "M14",
+      "through_hole_d1_mm": 15.5,
+      "countersink_d2_mm": 28.4,
+      "countersink_depth_t_mm": 7.0
+    },
+    {
+      "thread": "M16",
+      "through_hole_d1_mm": 17.5,
+      "countersink_d2_mm": 32.4,
+      "countersink_depth_t_mm": 8.0
+    }
+  ],
+  "notes": [
+    "本表针对 90° 锥形沉头孔（英文 CAD / 本项目 IR 术语为 countersink，区别于 GB/T 152.1 圆柱平底沉孔 counterbore）。",
+    "通孔 d1 取 GB/T 5277-1985 中等装配系列；如采用精装配或粗装配，请按 GB/T 5277 对应系列替换。",
+    "d1、沉孔径 d2 公差带均为 H13，锥角 α = 90°（0°/-2°），沉孔深度 t 为约值；实际加工应按沉头螺钉头部实际尺寸和装配间隙复核。",
+    "GB/T 152.2-2014 已代替 1988 版，取消 M12、M14、M16、M20，并将 M3–M10 的 d2/t 略作收紧；为覆盖 M3–M16，本表采用仍完整的 GB/T 152.2-1988 表1。",
+    "M3.5 和 M14 为非优先规格，按标准表列入，可按需过滤。",
+    "表中尺寸适用于 90° 沉头螺钉/半沉头螺钉；其他头型或角度不直接适用。"
+  ]
+}
