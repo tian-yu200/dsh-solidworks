@@ -5,17 +5,19 @@
 """
 from __future__ import annotations
 
+import argparse
 import copy
 import functools
 import json
 import math
 import re
+import sys
 import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 _DATA_PATH = Path(__file__).with_name("gb_materials.json")
-_PARENS_RE = re.compile(r"\([^()]*\)")
+_BRACKETS_RE = re.compile(r"\([^()]*\)|\[[^\[\]]*\]|【[^【】]*】|\{[^{}]*\}")
 _WHITESPACE_RE = re.compile(r"\s+")
 _UNICODE_DASHES_RE = re.compile(r"[\u2010-\u2015\u2212]+")
 _VALID_LOCALES = frozenset({"any", "en", "zh", "invariant"})
@@ -27,9 +29,9 @@ def normalize_material_name(name: str) -> str:
         return ""
     text = unicodedata.normalize("NFKC", name)
     text = _UNICODE_DASHES_RE.sub("-", text)
-    # 循环剥离括号内状态/热处理备注，兼容如 "45钢(调质)(HB220)" 或嵌套括号
+    # 循环剥离括号内状态/热处理备注，兼容 ()/（）/[]/【】/{} 及嵌套括号
     while True:
-        stripped = _PARENS_RE.sub("", text)
+        stripped = _BRACKETS_RE.sub("", text)
         if stripped == text:
             break
         text = stripped
@@ -148,3 +150,47 @@ def estimate_weight_detail(
         "sw_candidates": mat["sw_candidates"],
         "note": mat["note"],
     }
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """命令行入口：查国标牌号、SolidWorks 候选名与按体积估算重量。"""
+    parser = argparse.ArgumentParser(description="查询国标材料密度、SolidWorks 候选库名并估算重量")
+    parser.add_argument("name", nargs="+", help="材料名，例如 45钢(调质) 或 HT200")
+    parser.add_argument("--volume", type=float, metavar="CM3", help="零件体积，单位 cm³")
+    parser.add_argument(
+        "--locale",
+        choices=sorted(_VALID_LOCALES),
+        default="any",
+        help="SolidWorks 候选名语言模式（默认 any）",
+    )
+    args = parser.parse_args(argv)
+
+    query = " ".join(args.name)
+    mat = lookup_material(query)
+    if mat is None:
+        print(f"未找到材料：{query}")
+        return 2
+
+    print(f"国标牌号：{mat['canonical_gb']}（{mat['category_zh']}）")
+    print(f"工程密度：{mat['density_g_cm3']} g/cm³（{mat['density_source']}）")
+    cand = select_sw_candidate(query, locale=args.locale)
+    if cand is not None:
+        print(f"SW 推荐：[{cand['library']}] {cand['effective_name']} ({cand['match_kind']})")
+    else:
+        print("SW 推荐：无可用匹配（留空待核对）")
+
+    if args.volume is not None:
+        try:
+            detail = estimate_weight_detail(args.volume, query)
+        except (TypeError, ValueError) as exc:
+            print(f"错误：{exc}")
+            return 2
+        assert detail is not None
+        print(f"估算重量：{detail['weight_kg']:.4f} kg（{detail['weight_g']:.2f} g @ {args.volume:g} cm³）")
+    return 0
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

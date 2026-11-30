@@ -37,6 +37,9 @@ def test_catalog_integrity_and_coverage():
     [
         ("45钢(调质)", "45钢"),
         ("45钢（正火，HB200）", "45钢"),
+        ("45钢[调质]", "45钢"),
+        ("45钢【调质(HB220)】", "45钢"),
+        ("45钢{渗碳}", "45钢"),
         ("  45# ", "45钢"),
         ("45#钢", "45钢"),
         ("  ht 200 ", "HT200"),
@@ -142,3 +145,15 @@ def test_returned_dicts_are_isolated_from_cache():
     assert fresh is not None
     assert fresh["density_g_cm3"] == 7.85
     assert len(fresh["sw_candidates"]) >= 1
+
+
+def test_cli_main_lookup_and_weight(capsys):
+    rc = gb_materials.main(["45钢(调质)", "--volume", "100", "--locale", "invariant"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "45钢" in out
+    assert "1.0503 (C45)" in out
+    assert "0.7850 kg" in out
+
+    rc_miss = gb_materials.main(["未知牌号XYZ"])
+    assert rc_miss == 2
