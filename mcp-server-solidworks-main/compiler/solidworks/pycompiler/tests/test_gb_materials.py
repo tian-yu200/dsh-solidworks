@@ -53,7 +53,18 @@ def test_catalog_integrity_and_coverage():
         ("POM-C(黑色)", "POM"),
         ("qt500-7", "QT500-7"),
         ("H59", "H59"),
+        ("黄铜H59", "H59"),
+        ("黄铜H62", "H62"),
         ("ZL104", "ZL104"),
+        ("LF6", "5A06"),
+        ("5083-H116", "5083"),
+        ("T2紫铜", "T2"),
+        ("Cu-ETP", "T2"),
+        ("尼龙66(黑色)", "PA66"),
+        ("6063-T6", "6063"),
+        ("7075-T651", "7075"),
+        ("2017-T4", "2017"),
+        ("ABS树脂", "ABS"),
     ],
 )
 def test_normalize_and_lookup_variants(query, expected_gb):
@@ -71,6 +82,8 @@ def test_normalize_and_lookup_variants(query, expected_gb):
         None,
         123,
         "45Cr",          # 不可误匹配到 45钢 或 40Cr
+        "HPb59-1",       # 含铅易切削黄铜不可误匹配到 H59
+        "6061T6",        # 缺连字符不可模糊猜成 6061
         "不锈钢",        # 宽泛大类不可乱猜成 304
         "铝合金",
         "TC4钛合金",
@@ -102,6 +115,14 @@ def test_sw_candidate_locale_handling_and_empty_entries():
     c_zl104 = gb_materials.select_sw_candidate("ZL104", locale="invariant")
     assert c_zl104 is not None
     assert c_zl104["effective_name"] == "AA356.0-F"
+
+    # 新增 5083 / 5A06 / T2 / PA66 实机校验候选
+    assert gb_materials.select_sw_candidate("5083", locale="invariant")["effective_name"] == "3.3547 (EN-AW 5083)"
+    assert gb_materials.select_sw_candidate("LF6", locale="invariant")["effective_name"] == "3.3545 (EN-AW 5086)"
+    assert gb_materials.select_sw_candidate("紫铜", locale="invariant")["effective_name"] == "2.0060 (Cu-ETP)"
+    assert gb_materials.select_sw_candidate("PA66", locale="invariant") is None
+    assert gb_materials.select_sw_candidate("PA66", locale="en")["effective_name"] == "Nylon 101"
+    assert gb_materials.select_sw_candidate("PA66", locale="zh")["effective_name"] == "尼龙 101"
 
     # 默认库确实缺失的牌号保持空候选，同时保留密度用于算重
     for missing_sw in ("Cr12MoV", "GCr15", "ZL102"):

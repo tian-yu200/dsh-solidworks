@@ -1,0 +1,78 @@
+{
+  "title": "常用平底沉孔尺寸表（M3–M16，圆柱头/内六角）",
+  "hole_type": "counterbore",
+  "unit": "mm",
+  "standard_basis": {
+    "counterbore": "GB/T 152.3-1988 表1（圆柱头用沉孔，配 GB/T 70 内六角圆柱头螺钉）",
+    "through_hole": "GB/T 5277-1985 中等装配系列"
+  },
+  "head_type": "内六角圆柱头螺钉（GB/T 70）",
+  "diameter_tolerance_band": "H13",
+  "rows": [
+    {
+      "thread": "M3",
+      "through_hole_d1_mm": 3.4,
+      "counterbore_d2_mm": 6.0,
+      "counterbore_depth_t_mm": 3.4
+    },
+    {
+      "thread": "M4",
+      "through_hole_d1_mm": 4.5,
+      "counterbore_d2_mm": 8.0,
+      "counterbore_depth_t_mm": 4.6
+    },
+    {
+      "thread": "M5",
+      "through_hole_d1_mm": 5.5,
+      "counterbore_d2_mm": 10.0,
+      "counterbore_depth_t_mm": 5.7
+    },
+    {
+      "thread": "M6",
+      "through_hole_d1_mm": 6.6,
+      "counterbore_d2_mm": 11.0,
+      "counterbore_depth_t_mm": 6.8
+    },
+    {
+      "thread": "M8",
+      "through_hole_d1_mm": 9.0,
+      "counterbore_d2_mm": 15.0,
+      "counterbore_depth_t_mm": 9.0
+    },
+    {
+      "thread": "M10",
+      "through_hole_d1_mm": 11.0,
+      "counterbore_d2_mm": 18.0,
+      "counterbore_depth_t_mm": 11.0
+    },
+    {
+      "thread": "M12",
+      "through_hole_d1_mm": 13.5,
+      "counterbore_d2_mm": 20.0,
+      "counterbore_depth_t_mm": 13.0,
+      "inner_relief_d3_mm": 16.0
+    },
+    {
+      "thread": "M14",
+      "through_hole_d1_mm": 15.5,
+      "counterbore_d2_mm": 24.0,
+      "counterbore_depth_t_mm": 15.0,
+      "inner_relief_d3_mm": 18.0
+    },
+    {
+      "thread": "M16",
+      "through_hole_d1_mm": 17.5,
+      "counterbore_d2_mm": 26.0,
+      "counterbore_depth_t_mm": 17.5,
+      "inner_relief_d3_mm": 20.0
+    }
+  ],
+  "notes": [
+    "本表针对圆柱头平底沉孔（英文 CAD / 本项目 IR 术语为 counterbore），与同目录 沉头孔尺寸表-M3-M16.json 的 GB/T 152.2 90° 锥形沉头孔（countersink）分属两套标准，尺寸不可互换。",
+    "通孔 d1 取 GB/T 5277-1985 中等装配系列；若改用精装配或粗装配，请按 GB/T 5277 对应系列替换 d1，沉孔 d2/t 不变。",
+    "d1、d2、t 均为 GB/T 152.3-1988 表1（配 GB/T 70 内六角圆柱头螺钉）H13 公称值，并与 SolidWorks 2025 Toolbox GB_DATA_Fastener_SCREWS_HSHCS 实库核对一致。",
+    "GB/T 152.3-1988 表1 自 M1.6 起均有规定，M3 标准沉孔为 d1=3.4、d2=6.0、t=3.4（注意表2 开槽/花形圆柱头螺钉沉孔才自 M4 起，切勿混用）。",
+    "M12/M14/M16 的 inner_relief_d3_mm（16.0/18.0/20.0）为沉孔底面避让螺钉头下圆角的内过渡阶梯径（对应 SolidWorks Toolbox CBORE_InnerDIA，满足 d1 < d3 < d2），常规建模按 d1/d2/t 即可。",
+    "M14 在部分手册中列为非优先规格，但 GB/T 152.3-1988 表1 收录，予以保留。"
+  ]
+}
