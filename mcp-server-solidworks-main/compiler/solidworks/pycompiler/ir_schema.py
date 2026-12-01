@@ -94,8 +94,8 @@ MATE_ALIGNMENTS = frozenset(("aligned", "anti_aligned", "closest"))
 ANCHOR_KINDS_FACE = frozenset(("plane", "cylinder", "cone", "sphere"))
 ANCHOR_KINDS_EDGE = frozenset(("line", "circle"))
 ANCHOR_KINDS = ANCHOR_KINDS_FACE | ANCHOR_KINDS_EDGE
-NODE_TYPES = frozenset(("box", "sketch", "extrude", "revolve", "sweep", "rib", "hole", "fillet",
-                        "chamfer", "shell", "loft", "linear_pattern", "circular_pattern",
+NODE_TYPES = frozenset(("box", "sketch", "extrude", "revolve", "sweep", "helix", "rib", "hole", "fillet",
+                        "chamfer", "shell", "draft", "loft", "linear_pattern", "circular_pattern",
                         "sheet_metal", "sketched_bend", "mirror", "edge_flange",
                         "cosmetic_thread")) \
     | ASSEMBLY_NODE_TYPES
@@ -111,13 +111,30 @@ EXTRUDE_ENDS = frozenset(("blind", "through_all", "up_to_surface", "mid_plane"))
 # normal is that axis; 'flip' patterns toward the negative axis).
 PATTERN_DIRECTIONS = frozenset(("x", "y", "z"))
 BODY_PRODUCERS = frozenset(("box", "extrude", "revolve", "sweep"))  # node types whose body a 'hole' may reference
+SWEEP_PATH_PRODUCERS = frozenset(("sketch", "helix"))
+HELIX_MODES = frozenset(("constant", "variable"))
+HELIX_DEFINED_BY = frozenset(("pitch_and_revolution", "height_and_revolution", "height_and_pitch", "spiral"))
 # Node types that CREATE a named feature — valid seeds for a linear/circular pattern / mirror
 # (the compiler substitutes the seed's runtime-created feature name). Patterns themselves are
 # producers too: a grid composes as a pattern OF a pattern (the D2-less linear tool).
-FEATURE_PRODUCERS = frozenset(("box", "extrude", "revolve", "sweep", "rib", "hole", "fillet", "chamfer",
-                               "shell", "loft", "linear_pattern", "circular_pattern", "sheet_metal",
+FEATURE_PRODUCERS = frozenset(("box", "extrude", "revolve", "sweep", "helix", "rib", "hole", "fillet", "chamfer",
+                               "shell", "draft", "loft", "linear_pattern", "circular_pattern", "sheet_metal",
                                "sketched_bend", "mirror", "edge_flange", "cosmetic_thread"))
 CHAMFER_TYPES = frozenset(("distance_angle", "distance_distance"))
+# Face draft (InsertMultiFaceDraft): angle is RADIANS in [1e-4, pi/2] on both the IR and the
+# execution boundary (no degree conversion). propagate maps CAD-neutral names to
+# swDraftFacePropagationType_e 0..4; volume_expect arbitrates flip_direction.
+DRAFT_ANGLE_MIN_RAD = 1e-4
+DRAFT_ANGLE_MAX_RAD = math.pi / 2.0
+DRAFT_PROPAGATION_ENUM = {
+    "none": 0,
+    "next_tangent": 1,
+    "all": 2,
+    "inner_loops": 3,
+    "outer_loop": 4,
+}
+DRAFT_PROPAGATIONS = frozenset(DRAFT_PROPAGATION_ENUM)
+DRAFT_VOLUME_EXPECTS = frozenset(("any", "increase", "decrease"))
 # --- Threads (v0.9.0) ---------------------------------------------------------------------
 # The COSMETIC representation is the only one wired end to end: it is an annotation the drawing
 # reads and it changes no topology, so it is the safe default. 'real' and 'auto' are RESERVED
@@ -852,29 +869,203 @@ def _validate(graph):
                 if node.get(k) is not None and not isinstance(node.get(k), bool):
                     errors.append("%s: '%s' must be a boolean." % (label, k))
 
-        elif ntype == "sweep":
-            # Swept boss (v0.7.0): the PROFILE sketch is consumed as the ACTIVE sketch (extrude's
-            # grammar — must immediately precede); the PATH is an EARLIER sketch node selected by
-            # its runtime NAME (node_feature substitution, like loft's profiles).
+        elif ntype == "helix":
+            # 3D helical curve (constant or variable pitch) built from an earlier base-circle sketch.
             sk = node.get("sketch")
-            prev = nodes[pos - 1] if pos > 0 else None
+            base_circle_dia = None
             if not isinstance(sk, str) or not sk:
-                errors.append("%s: 'sketch' (id of the PROFILE sketch node) is required." % label)
+                errors.append("%s: 'sketch' (id of an earlier single-circle sketch node) is required." % label)
             elif seen.get(sk) != "sketch":
                 errors.append("%s: 'sketch' must reference an earlier sketch node (got '%s')." % (label, sk))
-            elif not (isinstance(prev, dict) and prev.get("id") == sk):
-                errors.append("%s: a sweep must immediately follow its PROFILE sketch node '%s'." % (label, sk))
+            else:
+                sk_node = next((n for n in nodes[:pos] if isinstance(n, dict) and n.get("id") == sk), None)
+                prims = [pr for pr in ((sk_node or {}).get("profile") or [])
+                         if isinstance(pr, dict) and not pr.get("construction")]
+                if len(prims) != 1 or prims[0].get("kind") != "circle":
+                    errors.append("%s: base sketch '%s' must contain exactly one non-construction circle "
+                                  "primitive for SolidWorks Helix/Spiral." % (label, sk))
+                elif _is_pos_number(prims[0].get("diameter")):
+                    base_circle_dia = float(prims[0]["diameter"])
+
+            has_regions = node.get("regions") is not None
+            mode = node.get("mode") or ("variable" if has_regions else "constant")
+            if mode not in HELIX_MODES:
+                errors.append("%s: 'mode' must be 'constant' or 'variable' (got %r)." % (label, mode))
+            defined_by = node.get("defined_by", "pitch_and_revolution")
+            if defined_by not in HELIX_DEFINED_BY:
+                errors.append("%s: 'defined_by' must be one of %s (got %r)."
+                              % (label, sorted(HELIX_DEFINED_BY), defined_by))
+            elif mode == "variable" and defined_by == "spiral":
+                errors.append("%s: defined_by 'spiral' is only supported in constant mode." % label)
+
+            for bfield in ("reverse", "clockwise", "taper_outward"):
+                if node.get(bfield) is not None and not isinstance(node.get(bfield), bool):
+                    errors.append("%s: '%s' must be a boolean." % (label, bfield))
+            start_angle = node.get("start_angle")
+            if start_angle is not None:
+                if not _is_number(start_angle):
+                    errors.append("%s: 'start_angle' must be a number (RADIANS)." % label)
+                elif abs(float(start_angle)) > 2.0 * math.pi + 1e-9:
+                    errors.append("%s: 'start_angle' must be within +/-2*pi RADIANS (got %r — use radians, not degrees)."
+                                  % (label, start_angle))
+
+            if mode == "constant":
+                if has_regions:
+                    errors.append("%s: 'regions' is only valid when mode='variable'." % label)
+                if defined_by in ("pitch_and_revolution", "spiral"):
+                    if not _is_pos_number(node.get("pitch")):
+                        errors.append("%s: 'pitch' (positive meters) is required for %s." % (label, defined_by))
+                    if not _is_pos_number(node.get("revolutions")):
+                        errors.append("%s: 'revolutions' (positive number) is required for %s." % (label, defined_by))
+                elif defined_by == "height_and_revolution":
+                    if not _is_pos_number(node.get("height")):
+                        errors.append("%s: 'height' (positive meters) is required for height_and_revolution." % label)
+                    if not _is_pos_number(node.get("revolutions")):
+                        errors.append("%s: 'revolutions' (positive number) is required for height_and_revolution." % label)
+                elif defined_by == "height_and_pitch":
+                    if not _is_pos_number(node.get("height")):
+                        errors.append("%s: 'height' (positive meters) is required for height_and_pitch." % label)
+                    if not _is_pos_number(node.get("pitch")):
+                        errors.append("%s: 'pitch' (positive meters) is required for height_and_pitch." % label)
+                taper = node.get("taper_angle")
+                if taper is not None and (not _is_number(taper) or float(taper) < 0 or float(taper) >= math.pi / 2.0):
+                    errors.append("%s: 'taper_angle' must be in [0, pi/2) RADIANS (got %r)." % (label, taper))
+            elif mode == "variable":
+                for cfield in ("pitch", "revolutions", "height", "taper_angle", "taper_outward"):
+                    if node.get(cfield) is not None:
+                        errors.append("%s: '%s' belongs to constant mode — specify per-station values in 'regions'."
+                                      % (label, cfield))
+                regions = node.get("regions")
+                if not isinstance(regions, list) or len(regions) < 2:
+                    errors.append("%s: variable helix requires 'regions' array with >= 2 rows "
+                                  "(row 0 = start pitch/diameter, rows 1+ = stations)." % label)
+                else:
+                    row0 = regions[0]
+                    if not isinstance(row0, dict):
+                        errors.append("%s: regions[0] must be an object." % label)
+                        first_pitch = None
+                    else:
+                        d0 = row0.get("diameter", base_circle_dia)
+                        if not _is_pos_number(d0):
+                            errors.append("%s: regions[0].diameter must be a positive number (meters)." % label)
+                        if row0.get("revolution") is not None and (not _is_number(row0["revolution"]) or abs(float(row0["revolution"])) > 1e-9):
+                            errors.append("%s: regions[0].revolution must be 0 when specified." % label)
+                        if row0.get("height") is not None and (not _is_number(row0["height"]) or abs(float(row0["height"])) > 1e-9):
+                            errors.append("%s: regions[0].height must be 0 when specified." % label)
+                        p0 = row0.get("pitch")
+                        if p0 is not None:
+                            if not _is_pos_number(p0):
+                                errors.append("%s: regions[0].pitch must be a positive number (meters)." % label)
+                                first_pitch = None
+                            else:
+                                first_pitch = float(p0)
+                        elif defined_by == "height_and_revolution" and isinstance(regions[1], dict) \
+                                and _is_pos_number(regions[1].get("height")) and _is_pos_number(regions[1].get("revolution")):
+                            first_pitch = float(regions[1]["height"]) / float(regions[1]["revolution"])
+                        else:
+                            errors.append("%s: regions[0].pitch (positive meters) is required." % label)
+                            first_pitch = None
+
+                    prev_rev = 0.0
+                    prev_h = 0.0
+                    prev_p = first_pitch
+                    for ridx, row in enumerate(regions[1:], start=1):
+                        if not isinstance(row, dict):
+                            errors.append("%s: regions[%d] must be an object." % (label, ridx))
+                            continue
+                        dia = row.get("diameter", base_circle_dia)
+                        if not _is_pos_number(dia):
+                            errors.append("%s: regions[%d].diameter must be a positive number (meters)." % (label, ridx))
+                        if defined_by == "pitch_and_revolution":
+                            rv, pt = row.get("revolution"), row.get("pitch")
+                            if not _is_pos_number(rv) or float(rv) <= prev_rev:
+                                errors.append("%s: regions[%d].revolution must strictly increase (> %g)."
+                                              % (label, ridx, prev_rev))
+                                continue
+                            if not _is_pos_number(pt):
+                                errors.append("%s: regions[%d].pitch must be a positive number (meters)." % (label, ridx))
+                                continue
+                            if prev_p is not None:
+                                prev_h += (float(rv) - prev_rev) * 0.5 * (prev_p + float(pt))
+                            prev_rev = float(rv)
+                            prev_p = float(pt)
+                        elif defined_by == "height_and_revolution":
+                            ht, rv = row.get("height"), row.get("revolution")
+                            if not _is_pos_number(ht) or float(ht) <= prev_h:
+                                errors.append("%s: regions[%d].height must strictly increase (> %g m)."
+                                              % (label, ridx, prev_h))
+                                continue
+                            if not _is_pos_number(rv) or float(rv) <= prev_rev:
+                                errors.append("%s: regions[%d].revolution must strictly increase (> %g)."
+                                              % (label, ridx, prev_rev))
+                                continue
+                            if prev_p is not None:
+                                implied_p = 2.0 * (float(ht) - prev_h) / (float(rv) - prev_rev) - prev_p
+                                if implied_p <= 0:
+                                    errors.append("%s: regions[%d] implies non-positive end pitch (%.6g m) — "
+                                                  "check height/revolution slope against previous pitch."
+                                                  % (label, ridx, implied_p))
+                                    continue
+                                prev_p = implied_p
+                            prev_h = float(ht)
+                            prev_rev = float(rv)
+                        elif defined_by == "height_and_pitch":
+                            ht, pt = row.get("height"), row.get("pitch")
+                            if not _is_pos_number(ht) or float(ht) <= prev_h:
+                                errors.append("%s: regions[%d].height must strictly increase (> %g m)."
+                                              % (label, ridx, prev_h))
+                                continue
+                            if not _is_pos_number(pt):
+                                errors.append("%s: regions[%d].pitch must be a positive number (meters)." % (label, ridx))
+                                continue
+                            if prev_p is not None:
+                                prev_rev += 2.0 * (float(ht) - prev_h) / (prev_p + float(pt))
+                            prev_h = float(ht)
+                            prev_p = float(pt)
+
+        elif ntype == "sweep":
+            # Swept solid (boss or cut): profile is EITHER an immediately preceding sketch node
+            # (`sketch`) OR a built-in circular cross-section (`circular_profile_diameter`, ideal
+            # for springs/wires along a helix); `path` is an earlier sketch OR helix node.
+            sk = node.get("sketch")
+            circ_dia = node.get("circular_profile_diameter")
+            prev = nodes[pos - 1] if pos > 0 else None
+            if sk is not None and circ_dia is not None:
+                errors.append("%s: 'sketch' and 'circular_profile_diameter' are mutually exclusive — "
+                              "use either a profile sketch or a circular wire diameter." % label)
+            elif circ_dia is not None:
+                if not _is_pos_number(circ_dia):
+                    errors.append("%s: 'circular_profile_diameter' must be a positive number (meters)." % label)
+            else:
+                if not isinstance(sk, str) or not sk:
+                    errors.append("%s: 'sketch' (id of the PROFILE sketch node) or "
+                                  "'circular_profile_diameter' (meters) is required." % label)
+                elif seen.get(sk) != "sketch":
+                    errors.append("%s: 'sketch' must reference an earlier sketch node (got '%s')." % (label, sk))
+                elif not (isinstance(prev, dict) and prev.get("id") == sk):
+                    errors.append("%s: a sweep must immediately follow its PROFILE sketch node '%s'." % (label, sk))
+
             path = node.get("path")
             if not isinstance(path, str) or not path:
-                errors.append("%s: 'path' (id of an EARLIER sketch node holding the sweep path) "
+                errors.append("%s: 'path' (id of an EARLIER sketch or helix node holding the sweep path) "
                               "is required." % label)
-            elif seen.get(path) != "sketch":
-                errors.append("%s: 'path' must reference an earlier sketch node (got '%s')." % (label, path))
-            elif path == sk:
+            elif seen.get(path) not in SWEEP_PATH_PRODUCERS:
+                errors.append("%s: 'path' must reference an earlier sketch or helix node (got '%s')." % (label, path))
+            elif sk is not None and path == sk:
                 errors.append("%s: 'path' and 'sketch' (profile) must be two DIFFERENT sketch nodes." % label)
-            elif isinstance(prev, dict) and prev.get("id") == sk:
+            elif (sk is not None and seen.get(path) == "sketch"
+                  and isinstance(prev, dict) and prev.get("id") == sk):
                 path_node = next((n for n in nodes[:pos] if isinstance(n, dict) and n.get("id") == path), None)
                 errors.extend("%s: %s" % (label, msg) for msg in _sweep_geometry_errors(prev, path_node))
+            # operation is optional; omitting it keeps the historical boss behaviour.
+            if node.get("operation", "boss") not in ("boss", "cut"):
+                errors.append("%s: 'operation' must be 'boss' or 'cut' (got %r; omit for boss)."
+                              % (label, node.get("operation")))
+            if node.get("merge") is not None:
+                if not isinstance(node.get("merge"), bool):
+                    errors.append("%s: 'merge' must be a boolean." % label)
+                elif node.get("operation", "boss") == "cut":
+                    errors.append("%s: 'merge' only applies to boss sweeps (not cut)." % label)
 
         elif ntype == "linear_pattern":
             # Linear pattern (v0.7.0): canonical axis direction + flip; SINGLE direction by
@@ -991,6 +1182,45 @@ def _validate(graph):
                                           "[x, y, z] in meters." % (label, j))
             if node.get("outward") is not None and not isinstance(node.get("outward"), bool):
                 errors.append("%s: 'outward' must be a boolean." % label)
+
+        elif ntype == "draft":
+            # Face draft (InsertMultiFaceDraft): taper selected planar walls about a planar neutral
+            # face. Angle is RADIANS in [1e-4, pi/2] on both the IR and the execution tool.
+            nf = node.get("neutral_face")
+            if not isinstance(nf, dict) or not _is_point3(nf.get("near")):
+                errors.append("%s: 'neutral_face' must be {near:[x,y,z], hint?} — a 3D point "
+                              "(meters) ON the planar neutral face." % label)
+            faces = node.get("faces")
+            if not isinstance(faces, list) or len(faces) == 0:
+                errors.append("%s: 'faces' must be a non-empty array of face anchors "
+                              "({near:[x,y,z], hint?})." % label)
+            else:
+                for j, f in enumerate(faces):
+                    if not isinstance(f, dict) or not _is_point3(f.get("near")):
+                        errors.append("%s.faces[%d]: 'near' must be a 3D point [x, y, z] in meters."
+                                      % (label, j))
+            angle = node.get("angle")
+            if not _is_number(angle) or angle < DRAFT_ANGLE_MIN_RAD or angle > DRAFT_ANGLE_MAX_RAD:
+                errors.append("%s: 'angle' must be a finite number of RADIANS in [%g, %.6f] "
+                              "(3 deg = 0.052360 rad, not degrees; got %r)."
+                              % (label, DRAFT_ANGLE_MIN_RAD, DRAFT_ANGLE_MAX_RAD, angle))
+            if node.get("flip") is not None and not isinstance(node.get("flip"), bool):
+                errors.append("%s: 'flip' must be a boolean." % label)
+            prop = node.get("propagate")
+            if prop is not None and prop not in DRAFT_PROPAGATIONS:
+                errors.append("%s: 'propagate' must be one of %s (got %r)."
+                              % (label, sorted(DRAFT_PROPAGATIONS), prop))
+            vol = node.get("volume_expect")
+            if vol is not None and vol not in DRAFT_VOLUME_EXPECTS:
+                errors.append("%s: 'volume_expect' must be one of %s (got %r)."
+                              % (label, sorted(DRAFT_VOLUME_EXPECTS), vol))
+            if node.get("flip_direction") is not None:
+                errors.append("%s: use 'flip' (boolean), not 'flip_direction'." % label)
+            for raw_key in ("face_indices", "neutral_face_index"):
+                if node.get(raw_key) is not None:
+                    errors.append("%s: '%s' is not a draft IR field — use geometric face anchors "
+                                  "'faces' and 'neutral_face' instead of raw indices."
+                                  % (label, raw_key))
 
         elif ntype == "sheet_metal":
             # Base flange: consumes the ACTIVE sketch, so it must immediately follow its sketch

@@ -434,10 +434,11 @@ def test_recipe_doc_drops_revolve_from_the_boss_only_list():
     root = os.path.join(_COMPILER_ROOT, os.pardir, os.pardir)
     doc = open(os.path.join(root, "cad-planner", "recipe-usage.md"), encoding="utf-8").read()
     assert "sweep/revolve/loft" not in doc
+    assert "sweep/loft" not in doc
     lines = doc.splitlines()
     at = [i for i, ln in enumerate(lines) if "Know what is NOT expressible" in ln][0]
     bullet = " ".join(lines[at:at + 2])          # the bullet wraps over two lines
-    assert "sweep/loft" in bullet and '"cut"' in bullet
+    assert "`loft`" in bullet and "`revolve`" in bullet and "`sweep`" in bullet and '"cut"' in bullet
     # The ## headings are load-bearing (the resource split parses them) — the edit must not move one.
     assert [ln for ln in doc.splitlines() if ln.startswith("## ")] == [
         "## contract — Input / output contract",
@@ -1785,6 +1786,288 @@ def test_sub_millimetre_shell_thickness_lowers_like_a_thick_one():
     # this is the graph whose DELTA the R6 comparison could not see: the whole remaining wall is
     # 96.832 mm3 = 9.6832e-8 m3, under the 1e-6 m3 quantum the pre-fix check compared with 1e-12.
     assert 0.010 ** 3 - 0.0096 ** 2 * 0.0098 < 1e-6
+
+
+# ====================================================== sweep cut (operation: 'boss' | 'cut')
+
+
+def _sweep_op_graph(operation=None):
+    g = _sweep_graph()
+    g["schema_version"] = "0.8.0-draft"
+    if operation is not None:
+        g["nodes"][2]["operation"] = operation
+    return g
+
+
+def test_sweep_cut_forwards_is_cut_and_runtime_path_name():
+    port = FakePort(sketch_names=["PathSk", "ProfSk"])
+    r = compile_and_run(port, _sweep_op_graph("cut"))
+    assert r.status == "COMPLETED", r.to_dict()
+    tool, params = port.calls[-1]
+    assert tool == "extrude_feature", port.calls
+    assert params == {"feature_type": "sweep", "path_sketch": "PathSk", "is_cut": True}, params
+    assert "sweep cut along path node p1" in _last_note(r), _last_note(r)
+
+
+def test_sweep_boss_default_and_explicit_emit_no_is_cut():
+    omitted = FakePort(sketch_names=["PathSk", "ProfSk"])
+    r1 = compile_and_run(omitted, _sweep_op_graph(None))
+    explicit = FakePort(sketch_names=["PathSk", "ProfSk"])
+    r2 = compile_and_run(explicit, _sweep_op_graph("boss"))
+    assert r1.status == r2.status == "COMPLETED", (r1.to_dict(), r2.to_dict())
+    assert omitted.calls[-1] == ("extrude_feature",
+                                 {"feature_type": "sweep", "path_sketch": "PathSk"})
+    assert omitted.calls == explicit.calls
+    assert "sweep boss along path node p1" in _last_note(r1), _last_note(r1)
+
+
+def test_sweep_rejects_unknown_operation_with_no_execution():
+    for op in ("remove", "Cut", "", True, False, None, 0):
+        g = _sweep_op_graph("cut")
+        g["nodes"][2]["operation"] = op
+        port = FakePort(sketch_names=["PathSk", "ProfSk"])
+        r = compile_and_run(port, g)
+        assert r.status == "FAILED" and r.error["code"] == "VALIDATION_FAILED", (op, r.to_dict())
+        assert port.calls == [], op
+        assert "'operation' must be 'boss' or 'cut'" in r.error["message"], op
+
+
+def test_sweep_cut_keeps_profile_closure_and_path_geometry_checks():
+    # Open profile sketch is still rejected at plan time for sweep cut.
+    g = _sweep_op_graph("cut")
+    g["nodes"][1]["profile"] = [{"kind": "line", "x1": 0.0, "y1": 0.0, "x2": 0.005, "y2": 0.0}]
+    port = FakePort(sketch_names=["PathSk", "ProfSk"])
+    r = compile_and_run(port, g)
+    assert r.status == "FAILED" and r.error["code"] == "VALIDATION_FAILED", r.to_dict()
+    assert port.calls == []
+
+    # Off-plane path is still rejected at plan time for sweep cut.
+    g2 = _sweep_op_graph("cut")
+    g2["nodes"][0]["profile"] = [{"kind": "line", "x1": 0.010, "y1": 0.0, "x2": 0.040, "y2": 0.0}]
+    port2 = FakePort(sketch_names=["PathSk", "ProfSk"])
+    r2 = compile_and_run(port2, g2)
+    assert r2.status == "FAILED" and r2.error["code"] == "VALIDATION_FAILED", r2.to_dict()
+    assert "never reaches the profile's plane" in r2.error["message"], r2.error
+    assert port2.calls == []
+
+
+def test_sweep_cut_schema_and_quickref_document_operation():
+    root = os.path.join(_COMPILER_ROOT, os.pardir, os.pardir)
+    schema = json.load(open(os.path.join(root, "cad-planner", "contracts",
+                                         "feature-graph.schema.json"), encoding="utf-8"))
+    assert "'boss'" in schema["feature_types"]["sweep"]["operation"]
+    assert "'cut'" in schema["feature_types"]["sweep"]["operation"]
+
+    adapter = os.path.join(root, "adapters", "dsh")
+    if adapter not in sys.path:
+        sys.path.insert(0, adapter)
+    import references as _references
+    quickref = _references.render_quickref()
+    section = quickref.split("\nsweep — ", 1)[1].split("\n\n", 1)[0]
+    assert "operation" in section and "'cut'" in section, section
+
+
+def test_sweep_cut_diagnosis_and_semantic_naming():
+    from pycompiler import diagnosis, editability
+    assert editability.semantic_base_name({"id": "n4", "type": "sweep", "operation": "cut"}) == "n4_cut_sweep"
+    assert editability.semantic_base_name({"id": "n4", "type": "sweep"}) == "n4_boss_sweep"
+    log = diagnosis.MaterialLog([{"id": "w1", "type": "sweep", "operation": "cut"}])
+    log.completed("extrude_feature", {"feature_type": "sweep", "is_cut": True}, {},
+                  {"id": "w1", "type": "sweep", "operation": "cut"})
+    assert log.unmodelled == [], log.unmodelled
+
+
+# ====================================================== face draft (draft -> add_draft)
+
+_DRAFT_NEUTRAL = {"near": [0.0, 0.0, 0.0], "hint": "box bottom face"}     # face #1 in _BOX_FACES
+_DRAFT_WALL_PX = {"near": [0.025, 0.025, 0.0], "hint": "+X wall"}         # face #2 in _BOX_FACES
+_DRAFT_WALL_NX = {"near": [-0.025, 0.025, 0.0], "hint": "-X wall"}        # face #3 in _BOX_FACES
+_DRAFT_WALL_PZ = {"near": [0.0, 0.025, 0.025], "hint": "+Z wall"}         # face #4 in _BOX_FACES
+_DRAFT_WALL_NZ = {"near": [0.0, 0.025, -0.025], "hint": "-Z wall"}        # face #5 in _BOX_FACES
+
+
+def _draft_graph(faces=(_DRAFT_WALL_PX, _DRAFT_WALL_NX), neutral=_DRAFT_NEUTRAL,
+                 angle=0.052360, **extra):
+    node = {
+        "id": "n2",
+        "type": "draft",
+        "neutral_face": dict(neutral),
+        "faces": [dict(f) for f in faces],
+        "angle": angle,
+    }
+    node.update(extra)
+    return {
+        "schema_version": "0.8.0-draft",
+        "units": "meters",
+        "nodes": [dict(_SHELL_BOX), node],
+    }
+
+
+def test_draft_lowers_to_one_add_draft_with_radians_and_sorted_indices():
+    # Pass walls out of order (+Z=#4, +X=#2) to confirm deterministic ascending face_indices.
+    port = FakePort()
+    r = compile_and_run(port, _draft_graph(faces=(_DRAFT_WALL_PZ, _DRAFT_WALL_PX), angle=0.052360))
+    assert r.status == "COMPLETED", r.to_dict()
+    assert _tools(port).count("add_draft") == 1, port.calls
+    tool, params = port.calls[-1]
+    assert tool == "add_draft", tool
+    # Angle stays in RADIANS (no degree conversion); default flip/propagate/volume_expect omitted.
+    assert params == {
+        "face_indices": "[2,4]",
+        "neutral_face_index": 1,
+        "angle": 0.052360,
+    }, params
+    assert "0.05236 rad" in _last_note(r), _last_note(r)
+
+
+def test_draft_resolves_faces_on_pre_draft_geometry_in_one_memoized_read():
+    port = FakePort()
+    r = compile_and_run(
+        port,
+        _draft_graph(faces=(_DRAFT_WALL_PX, _DRAFT_WALL_NX, _DRAFT_WALL_PZ, _DRAFT_WALL_NZ)),
+    )
+    assert r.status == "COMPLETED", r.to_dict()
+    tools = _tools(port)
+    assert tools.index("analyze_model") < tools.index("add_draft"), tools
+    assert tools.count("analyze_model") == 1, tools
+    assert port.calls[-1][1]["face_indices"] == "[2,3,4,5]", port.calls[-1]
+
+
+def test_draft_optional_params_emitted_only_when_non_default():
+    base = {"face_indices": "[2,3]", "neutral_face_index": 1, "angle": 0.087266}
+
+    # Explicit defaults emit identical payload to omitted optional params.
+    p_default = FakePort()
+    r_def = compile_and_run(
+        p_default,
+        _draft_graph(angle=0.087266, flip=False, propagate="none", volume_expect="any"),
+    )
+    assert r_def.status == "COMPLETED", r_def.to_dict()
+    assert p_default.calls[-1][1] == base, p_default.calls[-1]
+
+    # Non-default flip, propagate and volume_expect map cleanly onto the C# wire params.
+    p_full = FakePort()
+    r_full = compile_and_run(
+        p_full,
+        _draft_graph(angle=0.087266, flip=True, propagate="outer_loop", volume_expect="decrease"),
+    )
+    assert r_full.status == "COMPLETED", r_full.to_dict()
+    assert p_full.calls[-1][1] == dict(
+        base, flip_direction=True, propagate=4, volume_expect="decrease"
+    ), p_full.calls[-1]
+    assert "(flipped)" in _last_note(r_full), _last_note(r_full)
+
+    # Every propagation name maps to the exact swDraftFacePropagationType_e integer.
+    for name, code in (("next_tangent", 1), ("all", 2), ("inner_loops", 3), ("outer_loop", 4)):
+        p = FakePort()
+        r = compile_and_run(p, _draft_graph(propagate=name))
+        assert r.status == "COMPLETED", (name, r.to_dict())
+        assert p.calls[-1][1]["propagate"] == code, (name, p.calls[-1])
+
+
+def test_draft_rejects_neutral_face_collision_and_duplicate_face_anchors_before_execution():
+    # Face anchor resolving to the SAME face as neutral_face fails before add_draft.
+    p1 = FakePort()
+    r1 = compile_and_run(p1, _draft_graph(faces=(_DRAFT_WALL_PX, _DRAFT_NEUTRAL)))
+    assert r1.status == "FAILED" and r1.error["code"] == "REFERENCE_AMBIGUOUS", r1.to_dict()
+    assert "neutral_face" in r1.error["message"], r1.error
+    assert "add_draft" not in _tools(p1), p1.calls
+
+    # Two anchors resolving to the SAME wall face fail as duplicate anchor before add_draft.
+    p2 = FakePort()
+    r2 = compile_and_run(
+        p2,
+        _draft_graph(faces=(_DRAFT_WALL_PX, {"near": [0.025, 0.01, 0.01]})),
+    )
+    assert r2.status == "FAILED" and r2.error["code"] == "REFERENCE_AMBIGUOUS", r2.to_dict()
+    assert "duplicate anchor" in r2.error["message"], r2.error
+    assert "add_draft" not in _tools(p2), p2.calls
+
+    # Anchor on no face plane fails as REFERENCE_UNRESOLVED before add_draft.
+    p3 = FakePort()
+    r3 = compile_and_run(p3, _draft_graph(faces=({"near": [0.5, 0.5, 0.5]},)))
+    assert r3.status == "FAILED" and r3.error["code"] == "REFERENCE_UNRESOLVED", r3.to_dict()
+    assert "add_draft" not in _tools(p3), p3.calls
+
+
+def test_draft_rejects_bad_params_with_no_execution():
+    bad_mutations = (
+        {"angle": 0},
+        {"angle": -0.05},
+        {"angle": 1e-6},             # below DraftAngleMinRad = 1e-4
+        {"angle": 3.0},              # degrees mistakenly passed as radians (> pi/2)
+        {"angle": math.pi},          # > pi/2
+        {"angle": float("nan")},
+        {"angle": float("inf")},
+        {"angle": "3deg"},
+        {"angle": True},
+        {"faces": []},
+        {"faces": "2"},
+        {"faces": [{"near": [0, 0]}]},
+        {"neutral_face": {"near": "bottom"}},
+        {"flip": "yes"},
+        {"flip_direction": True},
+        {"propagate": 4},            # raw SolidWorks enum rejected in IR
+        {"propagate": "tangent"},
+        {"volume_expect": "grow"},
+        {"face_indices": "[2,3]"},
+        {"neutral_face_index": 1},
+    )
+    for mutate in bad_mutations:
+        g = _draft_graph()
+        g["nodes"][1].update(mutate)
+        port = FakePort()
+        r = compile_and_run(port, g)
+        assert r.status == "FAILED" and r.error["code"] == "VALIDATION_FAILED", (mutate, r.to_dict())
+        assert port.calls == [], mutate
+
+
+def test_draft_is_registered_in_vocabularies_quickref_and_recipe():
+    root = os.path.join(_COMPILER_ROOT, os.pardir, os.pardir)
+    schema = json.load(open(os.path.join(root, "cad-planner", "contracts",
+                                         "feature-graph.schema.json"), encoding="utf-8"))
+    subset = schema["covered_subset"]
+    assert "draft" in subset["node_types"], subset["node_types"]
+    assert "draft" in subset["feature_producers"], subset["feature_producers"]
+    assert "draft" not in subset["body_producers"], subset["body_producers"]
+    assert set(schema["feature_types"]["draft"]) == {
+        "description", "neutral_face", "faces", "angle", "flip", "propagate", "volume_expect"
+    }
+
+    from pycompiler import ir_schema
+    assert "draft" in ir_schema.NODE_TYPES
+    assert "draft" in ir_schema.FEATURE_PRODUCERS
+    assert "draft" not in ir_schema.BODY_PRODUCERS
+
+    adapter = os.path.join(root, "adapters", "dsh")
+    if adapter not in sys.path:
+        sys.path.insert(0, adapter)
+    import references as _references
+    quickref = _references.render_quickref()
+    assert "\ndraft — " in quickref, quickref
+    section = quickref.split("\ndraft — ", 1)[1].split("\n\n", 1)[0]
+    for field in ("neutral_face", "faces", "angle", "flip", "propagate", "volume_expect"):
+        assert field in section, field
+
+    doc = open(os.path.join(root, "cad-planner", "recipe-usage.md"), encoding="utf-8").read()
+    lines = doc.splitlines()
+    at = [i for i, ln in enumerate(lines) if "Part vocabulary" in ln][0]
+    assert "`draft`" in " ".join(lines[at:at + 4])
+
+
+def test_draft_flip_toggle_is_admitted_as_placement_repair():
+    root = os.path.join(_COMPILER_ROOT, os.pardir, os.pardir)
+    adapter = os.path.join(root, "adapters", "dsh")
+    if adapter not in sys.path:
+        sys.path.insert(0, adapter)
+    import repair_policy
+
+    g1 = _draft_graph(flip=False, volume_expect="decrease")
+    g2 = _draft_graph(flip=True, volume_expect="decrease")
+    d1, r1 = repair_policy.graph_fingerprints(g1)
+    d2, r2 = repair_policy.graph_fingerprints(g2)
+    assert d1 == d2, "toggling draft.flip must keep the design contract identical"
+    assert r1 != r2, "toggling draft.flip must change the representation fingerprint"
 
 
 _TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]

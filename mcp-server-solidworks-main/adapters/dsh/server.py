@@ -372,9 +372,9 @@ def apply_document_edits(
     """Apply a strict allowlist of parametric edits to the authenticated active document.
 
     operations_json is an array of {"tool": ..., "params": {...}}. Supported tools:
-    modify_dimension, edit_feature, set_part_material, add_edge_feature, create_pattern,
-    add_reference_geometry, add_sketch_constraint, insert_toolbox_component, and
-    create_exploded_view. Deletes and large batches require explicit confirmation.
+    modify_dimension, edit_feature, set_part_material, add_edge_feature, add_draft,
+    create_pattern, add_reference_geometry, add_sketch_constraint, insert_toolbox_component,
+    and create_exploded_view. Deletes and large batches require explicit confirmation.
     A failure reports recovery_status=recovery_unverified even if Undo returns COMPLETED.
     Automatic retries are prohibited; explicit continuation uses user confirmation. Blocks
     use normalized saved path or unsaved document_id, expire when absent, and can be released

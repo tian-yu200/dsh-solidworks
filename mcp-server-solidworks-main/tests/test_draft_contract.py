@@ -456,7 +456,7 @@ def test_swept_cut_uses_the_current_api_with_the_boss_arguments():
     assert args[12:16] == ["true", "true", "0.0", "false"], args[12:16]
     # AssemblyFeatureScope, AutoSelectComponents, PropagateFeatureToParts, CircularProfile,
     # CircularProfileDiameter, Direction(obsolete)
-    assert args[16:] == ["false", "false", "false", "false", "0.0", "0"], args[16:]
+    assert args[16:] == ["false", "false", "false", "useCircularProfile", "circDia", "0"], args[16:]
     # the boss call is untouched, same 20 args, same values
     m4 = re.search(r"InsertProtrusionSwept4\((.*?)\) as IFeature;", call)
     assert m4 and len([a.strip() for a in m4.group(1).split(",")]) == 20
@@ -472,7 +472,8 @@ def test_swept_cut_reuses_the_boss_selection():
     at = call.index("featureType == \"sweep\"")
     seg = call[at:call.index("InsertCutSwept5(")]
     assert 'SelectByID2(activeProfileSketchName, "SKETCH", 0, 0, 0, false, 1, null, 0)' in seg
-    assert 'SelectByID2(pathSketch, "SKETCH", 0, 0, 0, true, 4, null, 0)' in seg
+    assert 'SelectSweepPath(modelDoc, pathSketch, pathAppend)' in seg
+    assert 'SelectByID2(pathName, "SKETCH", 0, 0, 0, append, 4, null, 0)' in call
 
 
 def test_swept_cut_is_verified_by_volume_decrease_and_tree_entry():

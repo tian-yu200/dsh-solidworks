@@ -309,6 +309,86 @@ class DimensionLedgerTests(unittest.TestCase):
         verification = {"deep_checks": [geometry_response([0.02, 0.02, 0.02])]}
         self.assertEqual(evaluate_graph_ledger(graph, verification), [])
 
+    def test_plane_distance_uses_face_plane_dist_without_edges_and_rejects_holes_and_other_coplanar_regions(self):
+        # Simulates D-hole ceiling (y=0.012) and fluted bottom face (y=0) where open arcs break
+        # chord-only edge reconstruction, while SolidWorks IFace2.GetClosestPointOn yields exact plane_dist.
+        probes = [
+            [0.01, 0.0, 0.0],     # 0: on bottom face
+            [0.0, 0.012, 0.0],    # 1: on D-hole ceiling
+            [0.0, 0.0, 0.0],      # 2: inside D-hole on y=0 plane (1.5 mm from chord)
+            [0.01, 0.012, 0.0],   # 3: coplanar with y=0.012 outside D-hole ceiling (7 mm away)
+            [0.02, 0.012, 0.0],   # 4: on a separate nearby coplanar pad at y=0.0126 (within selector tol)
+        ]
+        faces = check_response({
+            "probe_points": probes,
+            "faces": [
+                {"planar": True, "normal": [0, -1, 0], "point": [0, 0, 0], "area": 0.00091,
+                 "plane_dist": [0.0, None, 0.0015, None, None]},
+                {"planar": True, "normal": [0, -1, 0], "point": [0, 0.012, 0.000764], "area": 2.3e-5,
+                 "plane_dist": [None, 0.0, None, 0.007, 0.017]},
+                {"planar": True, "normal": [0, -1, 0], "point": [0.02, 0.0126, 0], "area": 5e-5,
+                 "plane_dist": [None, 0.015, None, 0.005, 0.0]},
+            ],
+        })
+
+        # Positive: both probes land on their trimmed curved faces, no edges response needed.
+        ok_graph = graph_with(dimension("socket_depth", 12, {
+            "kind": "plane_distance", "normal": [0, 1, 0],
+            "point_a": [0.01, 0.0, 0.0], "point_b": [0.0, 0.012, 0.0], "tolerance_mm": 0.05,
+        }))
+        self.assertEqual(evaluate_graph_ledger(ok_graph, {}, faces, None), [])
+
+        # Negative 1: probe falls inside the D-hole on y=0.
+        in_hole_graph = graph_with(dimension("socket_depth", 12, {
+            "kind": "plane_distance", "normal": [0, 1, 0],
+            "point_a": [0.0, 0.0, 0.0], "point_b": [0.0, 0.012, 0.0], "tolerance_mm": 0.05,
+        }))
+        w_hole = evaluate_graph_ledger(in_hole_graph, {}, faces, None)
+        self.assertEqual([w["code"] for w in w_hole], ["LEDGER_UNMEASURED"])
+        self.assertEqual(w_hole[0]["reason"], "plane_point_not_on_face")
+
+        # Negative 2a: probe falls in empty coplanar region outside the y=0.012 face.
+        off_region_graph = graph_with(dimension("socket_depth", 12, {
+            "kind": "plane_distance", "normal": [0, 1, 0],
+            "point_a": [0.01, 0.0, 0.0], "point_b": [0.01, 0.012, 0.0], "tolerance_mm": 0.05,
+        }))
+        w_off = evaluate_graph_ledger(off_region_graph, {}, faces, None)
+        self.assertEqual([w["code"] for w in w_off], ["LEDGER_UNMEASURED"])
+        self.assertEqual(w_off[0]["reason"], "plane_point_not_on_face")
+
+        # Negative 2b: probe lands on another nearby coplanar pad (y=0.0126 -> 12.6 mm mismatch).
+        other_pad_graph = graph_with(dimension("socket_depth", 12, {
+            "kind": "plane_distance", "normal": [0, 1, 0],
+            "point_a": [0.01, 0.0, 0.0], "point_b": [0.02, 0.012, 0.0], "tolerance_mm": 0.05,
+        }))
+        w_other = evaluate_graph_ledger(other_pad_graph, {}, faces, None)
+        self.assertEqual([w["code"] for w in w_other], ["LEDGER_MISMATCH"])
+        self.assertAlmostEqual(w_other[0]["actual"], 12.6, places=4)
+
+    def test_plane_dist_boundary_tolerance_matches_half_mm_rule(self):
+        probes = [[0, 0, 0], [0.02, 0, 0], [0.02, 0.0005, 0], [0.02, 0.0006, 0]]
+        faces = check_response({
+            "probe_points": probes,
+            "faces": [
+                {"planar": True, "normal": [1, 0, 0], "point": [0, 0.01, 0.01], "area": 0.0004,
+                 "plane_dist": [0.0, None, None, None]},
+                {"planar": True, "normal": [-1, 0, 0], "point": [0.02, 0.01, 0.01], "area": 0.0004,
+                 "plane_dist": [None, 0.0, 0.0005, 0.000501]},
+            ],
+        })
+        at_half = graph_with(dimension("D-t", 20, {
+            "kind": "plane_distance", "normal": [1, 0, 0],
+            "point_a": [0, 0, 0], "point_b": [0.02, 0.0005, 0],
+        }))
+        self.assertEqual(evaluate_graph_ledger(at_half, {}, faces, None), [])
+
+        beyond_half = graph_with(dimension("D-t", 20, {
+            "kind": "plane_distance", "normal": [1, 0, 0],
+            "point_a": [0, 0, 0], "point_b": [0.02, 0.0006, 0],
+        }))
+        warnings = evaluate_graph_ledger(beyond_half, {}, faces, None)
+        self.assertEqual(warnings[0]["reason"], "plane_point_not_on_face")
+
 
 
 if __name__ == "__main__":

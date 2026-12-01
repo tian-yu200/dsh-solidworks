@@ -278,7 +278,7 @@ edge — never retry it. Inch and real (cut) threads are out of scope.
 
 `apply_document_edits` accepts only an array of `{tool, params}` objects using
 this allowlist: `modify_dimension`, `edit_feature`, `set_part_material`,
-`add_edge_feature`, `create_pattern`, `add_reference_geometry`,
+`add_edge_feature`, `add_draft`, `create_pattern`, `add_reference_geometry`,
 `add_sketch_constraint`, `insert_toolbox_component`, and
 `create_exploded_view`. Use current feature names and inspected geometry
 references; reinspect after topology changes. Read the relevant reference before

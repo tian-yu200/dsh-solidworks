@@ -69,6 +69,116 @@ def test_toolbox_and_exploded_view_edits_are_allowlisted_and_validated():
         )
 
 
+def test_add_draft_edit_is_allowlisted_and_validated():
+    edits = validate_edits(
+        [
+            {
+                "tool": "add_draft",
+                "params": {
+                    "face_indices": [2, 3, 4, 5],
+                    "neutral_face_index": 1,
+                    "angle": 0.052360,
+                    "flip_direction": True,
+                    "propagate": 0,
+                    "volume_expect": "decrease",
+                },
+            }
+        ]
+    )
+    assert edits[0]["tool"] == "add_draft"
+    assert edits[0]["params"]["face_indices"] == "[2,3,4,5]"
+
+    # String form also accepted verbatim.
+    edits_str = validate_edits(
+        [
+            {
+                "tool": "add_draft",
+                "params": {
+                    "face_indices": "[2,4]",
+                    "neutral_face_index": 1,
+                    "angle": 0.087266,
+                },
+            }
+        ]
+    )
+    assert edits_str[0]["params"]["face_indices"] == "[2,4]"
+
+    # Degrees passed as radians rejected.
+    with pytest.raises(ValueError, match="RADIANS"):
+        validate_edits(
+            [
+                {
+                    "tool": "add_draft",
+                    "params": {
+                        "face_indices": "[2]",
+                        "neutral_face_index": 1,
+                        "angle": 3.0,
+                    },
+                }
+            ]
+        )
+
+    # Neutral face appearing in face_indices rejected.
+    with pytest.raises(ValueError, match="neutral_face_index"):
+        validate_edits(
+            [
+                {
+                    "tool": "add_draft",
+                    "params": {
+                        "face_indices": "[1,2]",
+                        "neutral_face_index": 1,
+                        "angle": 0.052360,
+                    },
+                }
+            ]
+        )
+
+    # Duplicate face indices rejected.
+    with pytest.raises(ValueError, match="duplicates"):
+        validate_edits(
+            [
+                {
+                    "tool": "add_draft",
+                    "params": {
+                        "face_indices": "[2,2]",
+                        "neutral_face_index": 1,
+                        "angle": 0.052360,
+                    },
+                }
+            ]
+        )
+
+    # Invalid propagate and volume_expect rejected.
+    with pytest.raises(ValueError, match="propagate"):
+        validate_edits(
+            [
+                {
+                    "tool": "add_draft",
+                    "params": {
+                        "face_indices": "[2]",
+                        "neutral_face_index": 1,
+                        "angle": 0.052360,
+                        "propagate": 9,
+                    },
+                }
+            ]
+        )
+    with pytest.raises(ValueError, match="volume_expect"):
+        validate_edits(
+            [
+                {
+                    "tool": "add_draft",
+                    "params": {
+                        "face_indices": "[2]",
+                        "neutral_face_index": 1,
+                        "angle": 0.052360,
+                        "volume_expect": "grow",
+                    },
+                }
+            ]
+        )
+
+
 @pytest.mark.parametrize(
     ("operation", "kwargs", "message"),
     [

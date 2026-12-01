@@ -221,3 +221,37 @@ def test_a_volume_mismatch_never_finishes_verified(cad_env, tmp_path):
 
     assert finished["trust_level"] == "built_unverified"
     assert finished["verification_gaps"] == ["PLAN_VOLUME_MISMATCH"]
+
+
+def test_plane_distance_skips_edges_when_faces_carry_probe_plane_dist(cad_env, tmp_path):
+    def reads(tool, params):
+        if tool != "analyze_model":
+            return None
+        state = dict(cad_env.backend.state)
+        if params["analysis_type"] == "geometry":
+            state["features"] = ["bodies=1", "bbox_size=[0.02,0.02,0.02]"]
+        elif params["analysis_type"] == "mass_properties":
+            state["features"] = ["volume=0.000008"]
+        elif params["analysis_type"] == "faces":
+            assert "points" in params and "plane_tol" in params
+            probes = json.loads(params["points"])
+            state["features"] = [json.dumps({
+                "probe_points": probes,
+                "faces": [
+                    {"planar": True, "normal": [1, 0, 0], "point": [0, .01, .01], "area": .0004,
+                     "plane_dist": [0.0, None]},
+                    {"planar": True, "normal": [-1, 0, 0], "point": [.02, .01, .01], "area": .0004,
+                     "plane_dist": [None, 0.0]},
+                ],
+            })]
+        return {"status": "COMPLETED", "stateVersion": state["stateVersion"],
+                "cadState": state, "error": None}
+
+    cad_env.backend.call_handler = reads
+    finished = _build_save_finish(cad_env, tmp_path, _graph([_THICKNESS]))
+
+    assert finished["trust_level"] == "verified"
+    analyses = [params["analysis_type"] for name, params in cad_env.backend.calls
+                if name == "analyze_model"]
+    assert analyses[:3] == ["geometry", "mass_properties", "faces"]
+    assert "edges" not in analyses

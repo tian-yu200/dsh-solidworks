@@ -107,8 +107,8 @@ original — these rules replace the readback discipline there. C1–C5 still ap
   those exist for verbatim replay); `material {name, library?}` at graph level; a GRID as a
   pattern OF a pattern (a `linear_pattern` seeding on an earlier `linear_pattern` — the tool
   has no second direction).
-- **Know what is NOT expressible** (state it, don't improvise a lookalike): sweep/loft
-  are BOSS-only (a revolve takes `operation: "boss" | "cut"`); no draft/dome/wrap/hole-wizard/thread; `linear_pattern` is
+- **Know what is NOT expressible** (state it, don't improvise a lookalike): `loft`
+  is BOSS-only (`revolve` and `sweep` take `operation: "boss" | "cut"`); no extrude draft/dome/wrap/hole-wizard/real thread; `linear_pattern` is
   single-direction (+`flip`); mirror planes are canonical datums only. If the intent needs one
   of these, report the gap (C5).
 - **Self-verify without an original:** before submitting, COMPUTE the expected outcome from
@@ -127,7 +127,7 @@ original — these rules replace the readback discipline there. C1–C5 still ap
    **the schema IS the registry**: read the node types from `feature-graph.schema.json`
    (the `schema://feature-graph` resource). Part vocabulary (0.8.0-draft): `box`,
    `sketch`+`extrude` boss/cut (ends blind / through_all / up_to_surface / mid_plane),
-   `hole`-on-face, `fillet`, `chamfer`, `shell`, `revolve`, `sweep`, `rib`, `loft`, `linear_pattern`,
+   `hole`-on-face, `fillet`, `chamfer`, `shell`, `draft`, `revolve`, `sweep`, `rib`, `loft`, `linear_pattern`,
    `circular_pattern`, `mirror`, `sheet_metal`, `sketched_bend`, `edge_flange` (custom-profile
    or simple length mode); profiles rectangle/circle/line/arc/ellipse/spline + construction;
    sketch supports = datums front/top/right with a signed `offset` OR a `ref.face` anchor; an
@@ -200,8 +200,10 @@ original — these rules replace the readback discipline there. C1–C5 still ap
 - **`sweep` grammar (0.9.0):** node order is path sketch, …, PROFILE sketch, sweep — the profile
   sketch must IMMEDIATELY precede the sweep (it is consumed as the active sketch, extrude's
   grammar); `path` references the EARLIER path-sketch node by id (the compiler substitutes its
-  runtime name). The path is an open line/arc chain that starts ON the profile's plane; boss
-  only (the tool surface has no sweep cut).
+  runtime name). The path is an open line/arc chain that starts ON the profile's plane;
+  `operation` defaults to `"boss"` and accepts `"cut"` (swept cut via `InsertCutSwept5`, verified
+  by unrounded volume decrease).
+- **`draft` (face draft):** `{neutral_face: {near, hint?}, faces: [{near, hint?}, ...], angle (rad), flip?, propagate?, volume_expect?}` — tapers selected planar walls about a planar neutral face (`InsertMultiFaceDraft`). Both `neutral_face` and `faces` resolve on the pre-draft body; `angle` stays in RADIANS (no degree conversion); declare `volume_expect: "increase" | "decrease"` to verify `flip`.
 - **`linear_pattern` (0.9.0):** `{feature, direction: x|y|z, spacing, count, flip?}` — the seed
   is an earlier feature-producing node by id; `flip` patterns toward the NEGATIVE axis. SINGLE
   direction per node: compose a grid as a pattern OF a pattern (a `linear_pattern` is itself a

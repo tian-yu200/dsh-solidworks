@@ -28,7 +28,9 @@ selectors, or enum values not present in the runtime schema.
 | Counterbore/countersink | no dedicated node — compose concentric cuts (e.g. large shallow blind cut + small through cut) |
 | Keyway, flat, milled pocket | sketch on face or datum offset + `extrude` cut |
 | Tapered/lofted or curved-arm body | `loft` through >= 2 closed profile sketches by id, with optional `guides` (earlier open 2D sketch ids, one curve per sketch intersecting every profile), `start_tangency`/`end_tangency`, and `guide_influence` |
-| Swept boss (constant section) | `sweep`: earlier path sketch by id + profile sketch immediately preceding; boss only |
+| Swept boss or cut (constant section or circular wire) | `sweep`: earlier `sketch` or `helix` path by id + EITHER immediately preceding profile `sketch` OR `circular_profile_diameter` (no profile sketch needed); `operation: "boss"` (default) or `"cut"` |
+| Constant / variable-pitch 3D helix, coil spring, helical groove | `helix` from an earlier single-circle `sketch` (`mode: "constant"` or `"variable"` with `regions` table, `defined_by: "pitch_and_revolution"|"height_and_revolution"|"height_and_pitch"|"spiral"`; right-hand = `clockwise: false, reverse: false`) + `sweep` referencing `path: "<helix_id>"` (`circular_profile_diameter` for springs/wires or profile sketch for physical thread grooves); for closed-and-ground springs keep dead-coil pitch slightly above wire diameter (`>= d + 0.02 mm`) to avoid self-intersection and trim both ends flat with `extrude` cuts |
+| Face draft / casting wall taper | `draft`: planar `neutral_face` anchor + >= 1 planar `faces` anchors, `angle` in radians `[1e-4, pi/2]`, optional `flip`, `propagate`, `volume_expect` |
 | Rib/web | `rib` from an open profile sketch, thickness, one- or two-sided |
 | Fillet/chamfer | `fillet`/`chamfer` post-solid nodes; each edge anchored by its pre-feature `analyze_model(edges)` midpoint plus a semantic hint |
 | Repeated feature (linear) | `linear_pattern` seeding an earlier feature-producing node; single direction, `flip` for negative axis |
@@ -44,8 +46,10 @@ plane containment.
 
 ## Grammar That Shapes Feature Order
 
-- `extrude`, `revolve`, `rib`, and `sweep` consume the immediately preceding
-  sketch node; place each profile sketch directly before its consumer.
+- `extrude`, `revolve`, `rib`, and sketch-profile `sweep` consume the immediately preceding
+  sketch node; place each profile sketch directly before its consumer. `helix` and circular-profile
+  `sweep` (`circular_profile_diameter`) reference their base circle / path node by id and do not
+  require an adjacent profile sketch.
 - `sweep`/`loft`/patterns reference earlier nodes by id; the compiler
   substitutes their runtime feature names. Order nodes in feature-tree
   dependency order.
@@ -70,15 +74,16 @@ plane containment.
 Record `CAPABILITY_GAP: <construct>` in the inline plan for any of these when the
 evidence requires them. Do not emulate them with invented node types:
 
-- Physical helical threads and thread-specific geometry (no helix/thread
-  vocabulary). Model the required hole/shaft envelope only, and keep the
-  designation semantic: record designation, class, depth, and representation
-  decision in `FEATURE_ANNOTATIONS` per the part-drawing evidence rules.
+- Dedicated standard-thread profiles (Metric Tap/Die SLDLFP library, automatic
+  thread runout). For standard tapped holes prefer `cosmetic_thread` (or `hole.thread`)
+  on the tap-drill bore; when physical helical geometry (springs, trapezoidal/custom
+  helical grooves) is explicitly required, compose `helix` + `sweep`.
 - The `hole` node's blind, counterbored, countersunk, or tapped variants
   (`depth` accepts a meter value or `through_all` only in the covered subset —
   verify against the live schema before using a blind depth there; the sketch +
   cut path is always available).
-- Draft/taper on extrusions, `up_to_next`, sweep cut, sweep guide curves,
+- Extrusion-integrated draft/taper (use a separate `draft` node for planar
+  face draft), `up_to_next`, sweep guide curves,
   second direction on a single `linear_pattern` (compose a grid as a
   pattern of a pattern), mirror about a non-canonical plane, boundary/surface
   bodies, multi-body combine/subtract, 3D sketches (including 3D loft guides),

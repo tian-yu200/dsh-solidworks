@@ -485,6 +485,8 @@ def extrude_feature(
     axis_y2: float = 0.001,
     is_cut: bool = False,
     path_sketch: str = "",
+    circular_profile_diameter: Optional[float] = None,
+    merge: bool = True,
     profiles: str = "[]",
     guide_curves: str = "[]",
     start_tangency: Literal["none", "normal_to_profile", "all_faces"] = "none",
@@ -557,7 +559,58 @@ def extrude_feature(
         params["start_tangent_length"] = start_tangent_length
     if end_tangent_length is not None:
         params["end_tangent_length"] = end_tangent_length
+    if circular_profile_diameter is not None:
+        params["circular_profile_diameter"] = circular_profile_diameter
+    if not merge:
+        params["merge"] = False
     return _call("extrude_feature", params)
+
+
+# ---------------------------------------------------------------------------
+# Tool: create_helix
+# ---------------------------------------------------------------------------
+@mcp.tool(structured_output=False)
+def create_helix(
+    sketch_name: str = "",
+    mode: Literal["constant", "variable"] = "constant",
+    defined_by: Literal["pitch_and_revolution", "height_and_revolution", "height_and_pitch", "spiral"] = "pitch_and_revolution",
+    pitch: float = 0.0,
+    revolutions: float = 0.0,
+    height: float = 0.0,
+    regions: str = "[]",
+    reverse: bool = False,
+    clockwise: bool = False,
+    start_angle: float = 0.0,
+    taper_angle: float = 0.0,
+    taper_outward: bool = False,
+) -> str:
+    """Create a 3D Helix/Spiral curve from a single-circle base sketch (constant or variable pitch).
+    Right-hand helix: clockwise=False with reverse=False.
+    Follow with extrude_feature(feature_type='sweep', path_sketch=<helix name>,
+    circular_profile_diameter=<wire d>) for springs or a profile sketch for physical threads."""
+    params = {
+        "mode": mode,
+        "defined_by": defined_by,
+        "reverse": reverse,
+        "clockwise": clockwise,
+        "start_angle": start_angle,
+    }
+    if sketch_name:
+        params["sketch_name"] = sketch_name
+    if mode == "constant":
+        if pitch > 0:
+            params["pitch"] = pitch
+        if revolutions > 0:
+            params["revolutions"] = revolutions
+        if height > 0:
+            params["height"] = height
+        if taper_angle > 0:
+            params["taper_angle"] = taper_angle
+        if taper_outward:
+            params["taper_outward"] = True
+    else:
+        params["regions"] = json.loads(regions) if isinstance(regions, str) else regions
+    return _call("create_helix", params)
 
 
 # ---------------------------------------------------------------------------
@@ -1093,6 +1146,8 @@ def analyze_model(
     near: str = "",
     k: int = 0,
     axis: str = "",
+    points: str = "",
+    plane_tol: Optional[float] = None,
 ) -> str:
     """Analyze the active SolidWorks part document (read-only, does NOT change state).
     analysis_type='mass_properties': returns volume, surface_area, center of gravity (cx, cy, cz) in document units.
@@ -1155,9 +1210,14 @@ def analyze_model(
         faces on +Z planes), for edges the chord direction. The response adds total_edge_count/total_face_count so
         you know how many were filtered out. Omitting near preserves the exact historical full-dump behavior.
     Does NOT increment state_version."""
-    return _call("analyze_model", {"analysis_type": analysis_type, "name": name,
-                                   "from_feature": from_feature, "to_feature": to_feature,
-                                   "near": near, "k": k, "axis": axis})
+    params = {"analysis_type": analysis_type, "name": name,
+              "from_feature": from_feature, "to_feature": to_feature,
+              "near": near, "k": k, "axis": axis}
+    if points:
+        params["points"] = points
+    if plane_tol is not None:
+        params["plane_tol"] = plane_tol
+    return _call("analyze_model", params)
 
 
 # ---------------------------------------------------------------------------

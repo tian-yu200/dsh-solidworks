@@ -58,7 +58,7 @@ def semantic_base_name(node):
     ntype = str((node or {}).get("type") or "feature").strip()
     clean_id = sanitize_feature_name(nid or ntype, max_len=44)
     if _GENERIC_NODE_ID_RE.match(clean_id):
-        if ntype in ("extrude", "revolve"):
+        if ntype in ("extrude", "revolve", "sweep"):
             op = sanitize_feature_name((node or {}).get("operation") or "boss", max_len=12)
             return sanitize_feature_name("%s_%s_%s" % (clean_id, op, ntype))
         return sanitize_feature_name("%s_%s" % (clean_id, ntype))
@@ -115,7 +115,7 @@ def extract_node_dependencies(nodes):
             _add(prev_sketch_id)
 
         if ntype == "sweep":
-            if prev_sketch_id:
+            if node.get("circular_profile_diameter") is None and prev_sketch_id:
                 _add(prev_sketch_id)
             _add(node.get("path"))
         elif ntype == "loft":
