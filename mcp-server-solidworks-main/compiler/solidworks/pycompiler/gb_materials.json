@@ -668,6 +668,7 @@
       "LD31",
       "AlMg0.7Si",
       "6063-T5",
+      "6063-T6",
       "6063铝合金",
       "铝合金6063",
       "Al6063"
@@ -700,6 +701,7 @@
       "7A09",
       "AlZn5.5MgCu",
       "7075-T6",
+      "7075-T651",
       "7075铝合金",
       "铝合金7075",
       "Al7075",
@@ -733,7 +735,8 @@
       "2A11",
       "LY11",
       "2017A",
-      "EN AW-2017A"
+      "EN AW-2017A",
+      "2017-T4"
     ],
     "category": "wrought_aluminum",
     "category_zh": "变形铝合金",
@@ -873,7 +876,8 @@
     "aliases": [
       "CuZn38",
       "C28000",
-      "H62黄铜"
+      "H62黄铜",
+      "黄铜H62"
     ],
     "category": "brass",
     "category_zh": "黄铜",
@@ -945,7 +949,8 @@
     "canonical_gb": "ABS",
     "aliases": [
       "丙烯腈-丁二烯-苯乙烯共聚物",
-      "ABS塑料"
+      "ABS塑料",
+      "ABS树脂"
     ],
     "category": "plastic",
     "category_zh": "通用塑料",
@@ -1115,7 +1120,8 @@
     "canonical_gb": "H59",
     "aliases": [
       "CuZn40",
-      "H59黄铜"
+      "H59黄铜",
+      "黄铜H59"
     ],
     "category": "brass",
     "category_zh": "黄铜",
@@ -1137,6 +1143,107 @@
         "match_kind": "density_fallback"
       }
     ],
-    "note": "DIN 2.0367 (CuZn40) 与 H59 铜锌比接近；密度取 8.40。"
+    "note": "DIN 2.0367 (CuZn40) 与 H59 铜锌比接近；HPb59-1 是含铅易切削黄铜，不能作为 H59 别名。密度取 8.40。"
+  },
+  {
+    "canonical_gb": "5A06",
+    "aliases": [
+      "LF6",
+      "AlMg6Mn",
+      "5A06铝合金",
+      "铝合金5A06"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.66,
+    "density_source": "GB/T 3190-2020（牌号）；5A06（LF6）典型密度 2.66 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "3.3545 (EN-AW 5086)",
+        "name_zh": "3.3545 (EN-AW 5086)",
+        "locale_invariant": true,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "防锈铝合金，旧牌号 LF6；SolidWorks 默认库无 5A06，选用同属 5xxx Al-Mg 系且密度同为 2.66 g/cm³ 的 DIN 3.3545 (EN-AW 5086) 作密度回退。注意 5A06 与 5083 密度相同，须按牌号区分。"
+  },
+  {
+    "canonical_gb": "5083",
+    "aliases": [
+      "5083-H116",
+      "5083-O",
+      "AlMg4.5Mn",
+      "5083铝合金",
+      "铝合金5083"
+    ],
+    "category": "wrought_aluminum",
+    "category_zh": "变形铝合金",
+    "density_g_cm3": 2.66,
+    "density_source": "GB/T 3190-2020（牌号）；5083 典型密度 2.66 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "3.3547 (EN-AW 5083)",
+        "name_zh": "3.3547 (EN-AW 5083)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "焊接结构与海洋工程常用防锈铝合金；SolidWorks DIN 库 3.3547 (EN-AW 5083) 直接对应且密度 2.66 g/cm³。注意与 5A06 密度相同，须按牌号区分。"
+  },
+  {
+    "canonical_gb": "T2",
+    "aliases": [
+      "T2紫铜",
+      "紫铜",
+      "C11000",
+      "Cu-ETP",
+      "T2纯铜"
+    ],
+    "category": "copper",
+    "category_zh": "纯铜",
+    "density_g_cm3": 8.9,
+    "density_source": "GB/T 5231-2012（牌号）；T2 紫铜典型密度 8.90 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks DIN Materials",
+        "name": "2.0060 (Cu-ETP)",
+        "name_zh": "2.0060 (Cu-ETP)",
+        "locale_invariant": true,
+        "match_kind": "equivalent"
+      },
+      {
+        "library": "SolidWorks Materials",
+        "name": "Copper",
+        "name_zh": "铜",
+        "locale_invariant": false,
+        "match_kind": "equivalent"
+      }
+    ],
+    "note": "电解韧铜（紫铜，Cu-ETP），导电导热件常用；优先选 DIN 库中英文同名的 2.0060 (Cu-ETP)，密度 8.90 g/cm³。"
+  },
+  {
+    "canonical_gb": "PA66",
+    "aliases": [
+      "尼龙66",
+      "Nylon 66",
+      "聚酰胺66",
+      "PA66尼龙"
+    ],
+    "category": "engineering_plastic",
+    "category_zh": "工程塑料",
+    "density_g_cm3": 1.14,
+    "density_source": "ISO 1183 / 厂家物性表；PA66 典型密度 1.14 g/cm³",
+    "sw_candidates": [
+      {
+        "library": "SolidWorks Materials",
+        "name": "Nylon 101",
+        "name_zh": "尼龙 101",
+        "locale_invariant": false,
+        "match_kind": "density_fallback"
+      }
+    ],
+    "note": "尼龙 66；SolidWorks 默认库无 PA Type 66，Nylon 101（行业通用未增强 PA66 树脂，SW 库标 1.15 g/cm³，中文库名「尼龙 101」）作密度回退。注意与 PA6（1.13 g/cm³）密度接近，须按牌号区分。"
   }
 ]
