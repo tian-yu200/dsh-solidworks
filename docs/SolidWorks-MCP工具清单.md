@@ -114,8 +114,10 @@ SolidWorks 预设只向模型暴露上表的支持工具和 12 个 SolidWorks �
 
 - `hole.depth` 接受以米为单位的正数（盲孔），或 `through_all`（`through` 为别名）。
 - `revolve.operation` 支持 `boss`（默认）与 `cut`；轴取草图中心线的精确 2D 端点，由编译器确定性解析。
-- `sweep.sketch` 明确引用轮廓草图节点（须为紧邻的前一节点）。
+- `sweep` 支持路径引用更早的 `sketch` 或 `helix` 节点，轮廓二选一：紧邻前置的轮廓草图 `sketch` 或内置圆形截面 `circular_profile_diameter`（适合弹簧/线材扫描）；`sweep.operation` 支持 `boss`（默认）与 `cut`（扫描切除，经 `InsertCutSwept5` 与未舍入体积减少校验）。
+- 新节点类型 `helix`（定/变螺距三维螺旋线）：引用更早的单圆草图 `sketch`，支持 `mode: "constant" | "variable"`（`regions` 分段表自动继承基圆直径）、`defined_by`（`pitch_and_revolution` / `height_and_revolution` / `height_and_pitch` / `spiral`）与旋向控制（`Top Plane` 向上时 `clockwise: false` 为右旋）。
 - 新节点类型 `shell`（抽壳）：`body` 引用更早的成体节点，`thickness` 为壁厚（米），可选 `faces_to_remove` 面锚点（开放面）与 `outward`。`InsertFeatureShell` 无返回值，成功与否按特征树新增加未舍入的体积差共同确认（体积不变的报错特征会被判为 `SHELL_FAILED`）。
+- 新节点类型 `draft`（独立面拔模）：`neutral_face` 与 `faces` 用平面面锚点在拔模前几何上解析，`angle` 为弧度（`[1e-4, pi/2]`，直传不换算），可选 `flip`、`propagate` 与 `volume_expect`（经 `InsertMultiFaceDraft` 五重几何校验）。
 - 轮廓图元 `slot` 增加 `angle`（弧度，逆时针，绕 `(cx, cy)`），`rectangle`、`slot`、`rounded_rect`、`circle` 均接受可选 `cx`/`cy` 中心。
 - 草图为闭合轮廓时，同一草图内互相重叠的闭合轮廓在计划阶段即被拒绝（`VALIDATION_FAILED`），不再等到 SolidWorks 构建中报 `EXTRUSION_FAILED`。
 
@@ -131,6 +133,7 @@ SolidWorks 预设只向模型暴露上表的支持工具和 12 个 SolidWorks �
 | `edit_feature` | 抑制、解除抑制、删除或重命名特征 |
 | `set_part_material` | 设置零件材料 |
 | `add_edge_feature` | 添加圆角或倒角 |
+| `add_draft` | 添加独立平面拔模（中性面 + 目标平面，角度为弧度） |
 | `create_pattern` | 线性、圆周或镜像阵列 |
 | `add_reference_geometry` | 创建参考面、轴或点 |
 | `add_sketch_constraint` | 添加草图约束 |

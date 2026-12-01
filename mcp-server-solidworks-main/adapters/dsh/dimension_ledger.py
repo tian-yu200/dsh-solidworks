@@ -19,6 +19,66 @@ CHECK_FIELDS = {
 }
 DEFAULT_TOLERANCE_MM = 0.5
 DEFAULT_SELECTOR_TOLERANCE_MM = 1.0
+PLANE_BOUNDARY_TOLERANCE_M = 0.0005
+
+
+def plane_probe_points(ledger):
+    """Return deduplicated [x,y,z] probe points and required plane tolerance (meters) for plane_distance checks."""
+    points = []
+    max_selector_tol_m = DEFAULT_SELECTOR_TOLERANCE_MM / 1000.0
+    for item in ledger or []:
+        if not isinstance(item, dict) or item.get("source_kind") == "unknown":
+            continue
+        check = item.get("check")
+        if not isinstance(check, dict) or check.get("kind") != "plane_distance":
+            continue
+        sel_mm = check.get("selector_tolerance_mm", DEFAULT_SELECTOR_TOLERANCE_MM)
+        if _number(sel_mm) and float(sel_mm) > 0:
+            max_selector_tol_m = max(max_selector_tol_m, float(sel_mm) / 1000.0)
+        for key in ("point_a", "point_b"):
+            vec = _vector(check.get(key))
+            if vec is None:
+                continue
+            if not any(_distance(vec, old) <= 1e-9 for old in points):
+                points.append(vec)
+    plane_tol_m = max(0.05, max_selector_tol_m + 0.005)
+    return points, plane_tol_m
+
+
+def faces_cover_probe_points(faces_response, expected_points):
+    """Return True when a completed faces readback carries probe_points covering expected_points."""
+    if not expected_points or (faces_response or {}).get("status") != "COMPLETED":
+        return False
+    for item in _features(faces_response):
+        if isinstance(item, dict) and isinstance(item.get("probe_points"), list):
+            probes = [_vector(p) for p in item["probe_points"]]
+            probes = [p for p in probes if p is not None]
+            return all(_probe_index(probes, pt) is not None for pt in expected_points)
+    return False
+
+
+def _probe_index(probe_points, point):
+    if not probe_points or point is None:
+        return None
+    for index, candidate in enumerate(probe_points):
+        if _distance(candidate, point) <= 2e-6:
+            return index
+    return None
+
+
+def _plane_group_contains_by_dist(faces, probe_index):
+    """Decide trimmed-face containment from SolidWorks IFace2.GetClosestPointOn in-plane distances."""
+    if probe_index is None or not faces:
+        return None
+    seen_all = True
+    for face in faces:
+        dists = face.get("plane_dist")
+        if not isinstance(dists, list) or probe_index >= len(dists) or not _number(dists[probe_index]):
+            seen_all = False
+            continue
+        if float(dists[probe_index]) <= PLANE_BOUNDARY_TOLERANCE_M + 1e-12:
+            return True
+    return False if seen_all else None
 
 
 def _number(value):
@@ -447,20 +507,27 @@ def _plane_region_contains(faces, edges, point, normal, offset):
 
     basis = _basis(normal)
     projected = _project(point, basis)
-    if any(_loop_boundary_distance(loop, projected) <= 0.0005 + 1e-12 for loop in loops):
+    if any(_loop_boundary_distance(loop, projected) <= PLANE_BOUNDARY_TOLERANCE_M + 1e-12 for loop in loops):
         return True
     return sum(1 for loop in loops if _loop_contains(loop, projected)) % 2 == 1
 
 
-def _select_plane_offset(faces, edges, point, normal, selector_tol_m):
+def _select_plane_offset(faces, edges, point, normal, selector_tol_m, probe_points=None, edge_error=None):
+    probe_idx = _probe_index(probe_points, point)
+    if probe_idx is None and edge_error:
+        return None, edge_error
     groups = _plane_offsets(faces, point, normal, selector_tol_m)
     if not groups:
         return None, "plane_candidate_count_0"
     on_face = []
     uncertain = False
     for group in groups:
-        projected = [point[i] + normal[i] * (group["offset"] - _dot(point, normal)) for i in range(3)]
-        result = _plane_region_contains(group["faces"], edges, projected, normal, group["offset"])
+        result = _plane_group_contains_by_dist(group["faces"], probe_idx)
+        if result is None:
+            if edge_error:
+                return None, edge_error
+            projected = [point[i] + normal[i] * (group["offset"] - _dot(point, normal)) for i in range(3)]
+            result = _plane_region_contains(group["faces"], edges, projected, normal, group["offset"])
         if result is None:
             uncertain = True
         elif result:
@@ -506,6 +573,7 @@ def evaluate_graph_ledger(graph, verification, faces_response=None, edges_respon
     responses = (verification or {}).get("deep_checks") or []
     bbox = _parse_bbox(responses)
     faces = []
+    probe_points = None
     face_error = None
     edges = []
     edge_error = None
@@ -522,6 +590,10 @@ def evaluate_graph_ledger(graph, verification, faces_response=None, edges_respon
             for item in _features(faces_response):
                 if isinstance(item, dict) and isinstance(item.get("faces"), list):
                     faces = item["faces"]
+                    if isinstance(item.get("probe_points"), list):
+                        parsed_probes = [_vector(p) for p in item["probe_points"]]
+                        if all(p is not None for p in parsed_probes):
+                            probe_points = parsed_probes
                     break
             if not faces:
                 face_error = "faces_missing"
@@ -575,12 +647,16 @@ def evaluate_graph_ledger(graph, verification, faces_response=None, edges_respon
             point_a, point_b = _vector(check.get("point_a")), _vector(check.get("point_b"))
             if normal is None or point_a is None or point_b is None:
                 reason = "invalid_plane_selector"
-            elif edge_error:
-                reason = edge_error
             else:
                 tolerance = float(check.get("selector_tolerance_mm", DEFAULT_SELECTOR_TOLERANCE_MM)) / 1000.0
-                a, reason_a = _select_plane_offset(faces, edges, point_a, normal, tolerance)
-                b, reason_b = _select_plane_offset(faces, edges, point_b, normal, tolerance)
+                a, reason_a = _select_plane_offset(
+                    faces, edges, point_a, normal, tolerance,
+                    probe_points=probe_points, edge_error=edge_error,
+                )
+                b, reason_b = _select_plane_offset(
+                    faces, edges, point_b, normal, tolerance,
+                    probe_points=probe_points, edge_error=edge_error,
+                )
                 if reason_a or reason_b:
                     reason = reason_a or reason_b
                 else:

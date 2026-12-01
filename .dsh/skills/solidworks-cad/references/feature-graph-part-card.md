@@ -28,9 +28,9 @@ Common nodes (consult schema for other end conditions):
   end:"through_all" for through cut; end:"mid_plane" uses depth as TOTAL thickness.
   reversed:true flips growth (not plane offset).
 - hole: +Y (top) face only; diameter >0, depth:"through_all"|blind. Side bore: circle sketch + extrude cut.
-- fillet: radius >0, edges:[{near:[x,y,z]}] (MODEL point inside edge; full circle: anywhere on it;
-  never shared vertex or arc center). Add every drawing fillet/chamfer; never silently omit one.
-- loft: profiles:[id,...] (>=2 closed); opt guides:[id,...] (1 open curve/sketch touching every profile), start/end_tangency. Never stack >=4 guideless slices.
+- fillet: radius >0, edges:[{near:[x,y,z]}] (MODEL pt inside edge; never vertex/arc center). Never omit drawing fillets/chamfers.
+- loft: profiles:[id,...] (>=2); opt guides:[id,...] (1 open curve/sketch meeting all profiles), tangency. No >=4 guideless slices.
+- helix/sweep: helix(sketch:<circle>, pitch/revolutions|regions, clockwise:false=RH); sweep(path:<sketch|helix>, sketch XOR circular_profile_diameter).
 
 Example (grammar only): 50 mm cube, blind side pocket, top-center through hole, 1 mm round;
 submit_feature_graph(fresh_document=true).

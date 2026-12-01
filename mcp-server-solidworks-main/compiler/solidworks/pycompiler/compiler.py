@@ -124,6 +124,7 @@ def _compile_and_run(port, graph, *, semantic_feature_names=False):
     # overlap fail BEFORE any execution call (check_holes_do_not_overlap).
     node_features = {}
     sketch_mirrors = {}
+    nodes_by_id = {n.get("id"): n for n in nodes if isinstance(n, dict) and n.get("id")}
     # What has been built so far, for a failed extrude's explanation (findings H11).
     material = diagnosis.MaterialLog(nodes)
     hole_placements = []
@@ -137,7 +138,8 @@ def _compile_and_run(port, graph, *, semantic_feature_names=False):
         has_cbore = bool(ntype == "hole" and node.get("counterbore"))
         try:
             ops = _plan_node(port, node, sv, node_features,
-                             graph.get("thread_defaults"))  # may do a live (read-only) resolve
+                             graph.get("thread_defaults"),
+                             nodes_by_id=nodes_by_id)  # may do a live (read-only) resolve
             if node.get("type") == "hole":
                 # The overlap test is per FACE, so record which face this hole resolved to.
                 # _plan_node already resolved it; re-read the cheap value it cached. EVERY
@@ -554,7 +556,7 @@ def _is_pos(value):
             and value > 0)
 
 
-def _plan_node(port, node, state_version, node_features, graph_thread_defaults=None):
+def _plan_node(port, node, state_version, node_features, graph_thread_defaults=None, nodes_by_id=None):
     """Resolve + lower ONE node into ops (may do read-only analyze calls, never a write)."""
     ntype = node["type"]
     if ntype == "box":
@@ -587,6 +589,15 @@ def _plan_node(port, node, state_version, node_features, graph_thread_defaults=N
         return lowering.lower_extrude(node)
     if ntype == "revolve":
         return lowering.lower_revolve(node)
+    if ntype == "helix":
+        sk_node = (nodes_by_id or {}).get(node.get("sketch"))
+        base_dia = None
+        for pr in ((sk_node or {}).get("profile") or ()):
+            if isinstance(pr, dict) and not pr.get("construction") and pr.get("kind") == "circle":
+                if _is_pos(pr.get("diameter")):
+                    base_dia = float(pr["diameter"])
+                break
+        return lowering.lower_helix(node, base_diameter=base_dia)
     if ntype == "sweep":
         # The PROFILE is the active sketch (immediately preceding node); the PATH sketch's
         # runtime name flows via the node_feature sentinel (filled at execute time).
@@ -671,6 +682,30 @@ def _plan_node(port, node, state_version, node_features, graph_thread_defaults=N
             taken[idx] = k
             face_indices.append(idx)
         return lowering.lower_shell(node, face_indices)
+    if ntype == "draft":
+        # Planar face draft (InsertMultiFaceDraft): neutral_face (mark 1) and drafted faces
+        # (mark 2) resolve on the PRE-draft geometry using the shared per-run faces memo.
+        nid = node.get("id")
+        neutral_idx, _ninfo = resolve_face_by_anchor(
+            port, state_version, node["neutral_face"]["near"], node_id=nid)
+        taken = {}
+        face_indices = []
+        for k, anchor in enumerate(node["faces"]):
+            idx, _info = resolve_face_by_anchor(
+                port, state_version, anchor["near"], node_id=nid)
+            if idx == neutral_idx:
+                raise FeatureError(
+                    "draft face anchor %d resolved to the SAME face #%d as neutral_face"
+                    % (k, idx),
+                    code="REFERENCE_AMBIGUOUS", node_id=nid)
+            if idx in taken:
+                raise FeatureError(
+                    "draft face anchors %d and %d resolved to the SAME face #%d — duplicate anchor"
+                    % (taken[idx], k, idx),
+                    code="REFERENCE_AMBIGUOUS", node_id=nid)
+            taken[idx] = k
+            face_indices.append(idx)
+        return lowering.lower_draft(node, neutral_idx, face_indices)
     if ntype == "sheet_metal":
         return lowering.lower_sheet_metal(node)
     if ntype == "sketched_bend":
@@ -879,6 +914,8 @@ def _advance(resp, sv, nid, ntype, op):
 _RENAMEABLE_FEATURE_TOOLS = frozenset({
     "extrude_feature",
     "add_edge_feature",
+    "add_draft",
+    "create_helix",
     "create_rib",
     "create_shell",
     "create_pattern",

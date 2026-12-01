@@ -157,7 +157,9 @@ class MaterialLog(object):
                 self._add_boss(nid, params)
             elif kind == "revolve" and not params.get("is_cut"):
                 self._add_revolve(nid, params)
-            elif kind in ("sweep", "loft"):
+            elif kind == "sweep" and not params.get("is_cut"):
+                self.unmodelled.append("'%s' (%s)" % (nid, kind))
+            elif kind == "loft":
                 self.unmodelled.append("'%s' (%s)" % (nid, kind))
         elif tool in _PATTERN_TOOLS:
             seeds = node.get("features") or ([node["feature"]] if node.get("feature") else [])

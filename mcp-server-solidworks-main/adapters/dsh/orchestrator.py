@@ -521,7 +521,12 @@ class CadOrchestrator:
         """Measure an optional ledger from the completed model; findings are warnings only."""
         if graph.get("dimension_ledger") is None:
             return []
-        from dimension_ledger import evaluate_graph_ledger, validate_graph_ledger
+        from dimension_ledger import (
+            evaluate_graph_ledger,
+            faces_cover_probe_points,
+            plane_probe_points,
+            validate_graph_ledger,
+        )
 
         # The ledger is optional diagnostics. A malformed one must not block a build: an extra
         # or missing field rejecting the whole graph is the expect.features trap again (H1).
@@ -544,14 +549,19 @@ class CadOrchestrator:
             and item["check"].get("kind") == "plane_distance"
             for item in ledger
         )
+        probe_points, plane_tol_m = plane_probe_points(ledger) if needs_edges else ([], 0.05)
         faces_response = None
         edges_response = None
         if needs_faces:
+            face_params = {"analysis_type": "faces"}
+            if probe_points and len(probe_points) <= 256:
+                face_params["points"] = json.dumps(probe_points)
+                face_params["plane_tol"] = plane_tol_m
             try:
-                faces_response = backend.call("analyze_model", {"analysis_type": "faces"})
+                faces_response = backend.call("analyze_model", face_params)
             except Exception as exc:  # noqa: BLE001 - this cannot undo a valid build
                 faces_response = {"status": "FAILED", "error": {"code": type(exc).__name__}}
-        if needs_edges:
+        if needs_edges and not faces_cover_probe_points(faces_response, probe_points):
             try:
                 edges_response = backend.call("analyze_model", {"analysis_type": "edges"})
             except Exception as exc:  # noqa: BLE001 - this cannot undo a valid build

@@ -217,42 +217,44 @@ namespace SolidworksExecution.Services
                     string pathSketch = p?.Value<string>("path_sketch");
                     if (string.IsNullOrEmpty(pathSketch))
                         return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
-                            "MISSING_PARAMETER", "sweep requires path_sketch (name of the sketch containing the sweep path).");
+                            "MISSING_PARAMETER", "sweep requires path_sketch (name of the sketch or helix curve containing the sweep path).");
 
-                    // The profile sketch was already exited by the generic exit above. A sweep needs BOTH
-                    // selected: the profile (selection mark 1) and the path (mark 4). Selecting only the
-                    // path left InsertProtrusionSwept4 with no profile → null.
-                    if (string.IsNullOrEmpty(activeProfileSketchName))
+                    double? circDiaParam = p?.Value<double?>("circular_profile_diameter");
+                    if (circDiaParam.HasValue && circDiaParam.Value <= 0.0)
                         return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
-                            "PROFILE_NOT_FOUND", "sweep needs an active profile sketch when called. Create the profile sketch last (it stays active) and pass the path sketch name.");
+                            "INVALID_PARAMETER", "circular_profile_diameter must be > 0 meters.");
+                    bool useCircularProfile = circDiaParam.HasValue;
+                    double circDia = useCircularProfile ? circDiaParam.Value : 0.0;
+                    bool merge = p?.Value<bool?>("merge") ?? true;
 
                     modelDoc.ClearSelection2(true);
-                    bool profSel = modelDoc.Extension.SelectByID2(activeProfileSketchName, "SKETCH", 0, 0, 0, false, 1, null, 0);
-                    if (!profSel)
-                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
-                            "PROFILE_NOT_FOUND", $"Profile sketch '{activeProfileSketchName}' not found.");
-                    bool pathSel = modelDoc.Extension.SelectByID2(pathSketch, "SKETCH", 0, 0, 0, true, 4, null, 0);
+                    if (!useCircularProfile)
+                    {
+                        // The profile sketch was already exited by the generic exit above. A sweep needs BOTH
+                        // selected: the profile (selection mark 1) and the path (mark 4). Selecting only the
+                        // path left InsertProtrusionSwept4 with no profile → null.
+                        if (string.IsNullOrEmpty(activeProfileSketchName))
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "PROFILE_NOT_FOUND", "sweep needs an active profile sketch when called (or pass circular_profile_diameter > 0). Create the profile sketch last (it stays active) and pass the path sketch/curve name.");
+
+                        bool profSel = modelDoc.Extension.SelectByID2(activeProfileSketchName, "SKETCH", 0, 0, 0, false, 1, null, 0);
+                        if (!profSel)
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "PROFILE_NOT_FOUND", $"Profile sketch '{activeProfileSketchName}' not found.");
+                    }
+
+                    bool pathAppend = !useCircularProfile;
+                    bool pathSel = SelectSweepPath(modelDoc, pathSketch, pathAppend);
                     if (!pathSel)
                         return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
-                            "SKETCH_NOT_FOUND", $"Path sketch '{pathSketch}' not found. Ensure the sketch is named exactly as provided.");
+                            "SKETCH_NOT_FOUND", $"Path sketch/curve '{pathSketch}' not found. Ensure the sketch or helix feature is named exactly as provided.");
 
                     if (isCut)
                     {
                         // is_cut + feature_type='sweep' — the SWEPT CUT. Same selection the boss sweep above
-                        // uses (profile mark 1, path mark 4, UseAutoSelect), different manager call:
+                        // uses (profile mark 1 when not circular, path mark 4, UseAutoSelect), different manager call:
                         //   InsertProtrusionSwept4(20 args) -> Feature   [boss, in use since batch 5]
                         //   InsertCutSwept5(22 args)        -> Feature   [the cut, reflected here]
-                        //   InsertCutSwept4(19 args)        -> Feature   [older; lacks the CircularProfile,
-                        //                                                CircularProfileDiameter and the
-                        //                                                obsolete Direction tail, and declares
-                        //                                                TwistCtrlOption/StartMatchingType/
-                        //                                                EndMatchingType/ThinType/PathAlign as
-                        //                                                Int16 instead of Int32]
-                        // The 5-form is used because it matches the boss form's argument TYPES (so the same
-                        // literals mean the same thing) and it is the newest. Positions that differ between
-                        // the two calls: boss 13 = Merge (a cut cannot merge, so the cut form has no Merge
-                        // slot), and cut 17-19 = AssemblyFeatureScope / AutoSelectComponents /
-                        // PropagateFeatureToParts (assembly-only, false in a part).
                         // Before-state, for the assertions after the rebuild.
                         sweepCutVolumeBefore = RawVolume(modelDoc);
                         TopologyCounts(modelDoc, out sweepCutFacesBefore, out sweepCutEdgesBefore, out sweepCutVertsBefore);
@@ -264,16 +266,18 @@ namespace SolidworksExecution.Services
                             true, true,
                             0.0, false,
                             false, false, false,
-                            false, 0.0, 0) as IFeature;
+                            useCircularProfile, circDia, 0) as IFeature;
 
                         if (feature == null)
                             return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
                                 "SWEEP_CUT_FAILED",
-                                $"InsertCutSwept5 returned null for the profile sketch " +
-                                $"'{activeProfileSketchName}' (mark 1) swept along path sketch '{pathSketch}' " +
-                                "(mark 4): the usual causes are a path that never crosses existing material, " +
-                                "a profile that is not closed, a path sketch that is not on/through the body, " +
-                                "or no solid body at all. Nothing was added to the tree.");
+                                useCircularProfile
+                                    ? $"InsertCutSwept5 (circular_profile_diameter={circDia}) returned null along path '{pathSketch}' (mark 4): verify the path crosses existing material and has no self-intersection."
+                                    : $"InsertCutSwept5 returned null for the profile sketch " +
+                                      $"'{activeProfileSketchName}' (mark 1) swept along path '{pathSketch}' " +
+                                      "(mark 4): the usual causes are a path that never crosses existing material, " +
+                                      "a profile that is not closed, a path sketch that is not on/through the body, " +
+                                      "or no solid body at all. Nothing was added to the tree.");
                     }
                     else
                     {
@@ -281,8 +285,8 @@ namespace SolidworksExecution.Services
                             false, false, 0, false, false,
                             0, 0,
                             false, 0.0, 0.0, 0, 0,
-                            true, true, true,
-                            0.0, false, false, 0.0, 0) as IFeature;
+                            merge, true, true,
+                            0.0, false, useCircularProfile, circDia, 0) as IFeature;
                     }
                 }
                 else if (featureType == "loft")
@@ -612,6 +616,396 @@ namespace SolidworksExecution.Services
                     },
                     // In-band body summary so the caller can verify the step without a separate analyze.
                     ResultGeometry = geom,
+                    Error = null
+                };
+
+                _guard.RegisterCompleted(request.OperationId, response);
+                return response;
+            }
+            catch (COMException ex)
+            {
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "COM_ERROR", ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "UNEXPECTED_ERROR", ex.Message);
+            }
+        }
+
+        // Select a sweep path (mark 4): works for 2D/3D sketches AND reference curves (Helix/Spiral),
+        // independent of SolidWorks UI localization.
+        private bool SelectSweepPath(IModelDoc2 modelDoc, string pathName, bool append)
+        {
+            if (string.IsNullOrEmpty(pathName)) return false;
+            if (modelDoc.Extension.SelectByID2(pathName, "SKETCH", 0, 0, 0, append, 4, null, 0))
+                return true;
+            if (modelDoc.Extension.SelectByID2(pathName, "REFERENCECURVES", 0, 0, 0, append, 4, null, 0))
+                return true;
+            var allNames = new List<string>();
+            var feat = FindFeatureByName(modelDoc, pathName, allNames);
+            if (feat != null && feat.Select2(append, 4))
+                return true;
+            return false;
+        }
+
+        // -----------------------------------------------------------------------
+        // create_helix — Constant-pitch (InsertHelix) & Variable-pitch
+        //                (InsertVariablePitchHelix + AddVariablePitchHelix*) curve
+        // -----------------------------------------------------------------------
+        public ExecutionResponse CreateHelix(ToolRequest request)
+        {
+            if (_guard.IsDuplicate(request.OperationId))
+                return _guard.GetDuplicate(request.OperationId);
+
+            if (!_guard.IsStateVersionValid(request.StateVersion))
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "INVALID_STATE_VERSION", "Incoming state_version does not match current state.");
+
+            if (!EnsureConnected())
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "COM_ATTACH_FAILED", "SolidWorks process not found or COM not registered.");
+
+            try
+            {
+                var p = request.Params as JObject;
+                var modelDoc = _solidWorks.IActiveDoc2 as IModelDoc2;
+                if (modelDoc == null)
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "NO_ACTIVE_DOCUMENT", "No active document found in SolidWorks.");
+
+                string mode = (p?.Value<string>("mode") ?? "constant").ToLowerInvariant();
+                if (mode != "constant" && mode != "variable")
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "INVALID_PARAMETER", $"mode '{mode}' unsupported. Expected 'constant' or 'variable'.");
+
+                string definedByStr = (p?.Value<string>("defined_by") ?? "pitch_and_revolution").ToLowerInvariant();
+                int helixDef;
+                switch (definedByStr)
+                {
+                    case "pitch_and_revolution":
+                        helixDef = (int)swHelixDefinedBy_e.swHelixDefinedByPitchAndRevolution;
+                        break;
+                    case "height_and_revolution":
+                        helixDef = (int)swHelixDefinedBy_e.swHelixDefinedByHeightAndRevolution;
+                        break;
+                    case "height_and_pitch":
+                        helixDef = (int)swHelixDefinedBy_e.swHelixDefinedByHeightAndPitch;
+                        break;
+                    case "spiral":
+                        if (mode == "variable")
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", "defined_by='spiral' is only valid for mode='constant'.");
+                        helixDef = (int)swHelixDefinedBy_e.swHelixDefinedBySpiral;
+                        break;
+                    default:
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER",
+                            $"defined_by '{definedByStr}' unsupported. Expected: pitch_and_revolution, height_and_revolution, height_and_pitch, spiral.");
+                }
+
+                bool reverse = p?.Value<bool?>("reverse") ?? false;
+                bool clockwise = p?.Value<bool?>("clockwise") ?? false;
+                double startAngle = p?.Value<double?>("start_angle") ?? 0.0;
+
+                string activeSketchName = ActiveSketchName(modelDoc);
+                string sketchName = p?.Value<string>("sketch_name");
+                if (string.IsNullOrEmpty(sketchName))
+                    sketchName = activeSketchName;
+                if (string.IsNullOrEmpty(sketchName))
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "SKETCH_NOT_FOUND", "create_helix needs an active base-circle sketch or sketch_name.");
+
+                if (modelDoc.SketchManager.ActiveSketch != null)
+                {
+                    AutoConstrainActiveSketch(modelDoc);
+                    modelDoc.SketchManager.InsertSketch(true);
+                }
+
+                // Snapshot feature names before creation so constant InsertHelix (void) can locate its feature.
+                var beforeNames = new HashSet<string>(StringComparer.Ordinal);
+                {
+                    var cur = modelDoc.FirstFeature() as IFeature;
+                    while (cur != null)
+                    {
+                        try { beforeNames.Add(cur.Name); } catch { }
+                        cur = cur.GetNextFeature() as IFeature;
+                    }
+                }
+
+                modelDoc.ClearSelection2(true);
+                bool skSel = modelDoc.Extension.SelectByID2(sketchName, "SKETCH", 0, 0, 0, false, 0, null, 0);
+                if (!skSel)
+                {
+                    var allNames = new List<string>();
+                    var skFeat = FindFeatureByName(modelDoc, sketchName, allNames);
+                    if (skFeat != null) skSel = skFeat.Select2(false, 0);
+                }
+                if (!skSel)
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "SKETCH_NOT_FOUND", $"Base-circle sketch '{sketchName}' could not be selected.");
+
+                IFeature helixFeature = null;
+                if (mode == "constant")
+                {
+                    double pitch = p?.Value<double?>("pitch") ?? 0.0;
+                    double revolutions = p?.Value<double?>("revolutions") ?? 0.0;
+                    double height = p?.Value<double?>("height") ?? 0.0;
+                    double taperAngle = p?.Value<double?>("taper_angle") ?? 0.0;
+                    bool taperOutward = p?.Value<bool?>("taper_outward") ?? false;
+
+                    if (definedByStr == "pitch_and_revolution" && (pitch <= 0 || revolutions <= 0))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "constant pitch_and_revolution helix requires pitch > 0 and revolutions > 0.");
+                    if (definedByStr == "height_and_revolution" && (height <= 0 || revolutions <= 0))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "constant height_and_revolution helix requires height > 0 and revolutions > 0.");
+                    if (definedByStr == "height_and_pitch" && (height <= 0 || pitch <= 0))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "constant height_and_pitch helix requires height > 0 and pitch > 0.");
+                    if (definedByStr == "spiral" && (pitch <= 0 || revolutions <= 0))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "spiral requires pitch > 0 and revolutions > 0.");
+                    if (taperAngle < 0)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER", "taper_angle must be >= 0 radians.");
+
+                    modelDoc.InsertHelix(
+                        reverse,
+                        clockwise,
+                        taperAngle > 0.0,
+                        taperOutward,
+                        helixDef,
+                        height,
+                        pitch,
+                        revolutions,
+                        taperAngle,
+                        startAngle);
+
+                    var cur = modelDoc.FirstFeature() as IFeature;
+                    while (cur != null)
+                    {
+                        string fn = null;
+                        try { fn = cur.Name; } catch { }
+                        if (!string.IsNullOrEmpty(fn) && !beforeNames.Contains(fn))
+                        {
+                            string ft = null;
+                            try { ft = cur.GetTypeName2(); } catch { }
+                            if (string.Equals(ft, "Helix", StringComparison.OrdinalIgnoreCase) || helixFeature == null)
+                                helixFeature = cur;
+                        }
+                        cur = cur.GetNextFeature() as IFeature;
+                    }
+                }
+                else
+                {
+                    JToken regionsToken = p?["regions"];
+                    JArray regionsArr = regionsToken as JArray;
+                    if (regionsArr == null && regionsToken != null && regionsToken.Type == JTokenType.String)
+                    {
+                        try { regionsArr = JArray.Parse(regionsToken.Value<string>()); }
+                        catch
+                        {
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", "regions must be a valid JSON array of region objects.");
+                        }
+                    }
+                    if (regionsArr == null || regionsArr.Count < 2)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "variable helix requires regions array with at least 2 rows (row 0 = start pitch/diameter, rows 1+ = milestones).");
+
+                    var row0 = regionsArr[0] as JObject;
+                    if (row0 == null)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER", "regions[0] must be an object.");
+
+                    double firstDiameter = row0.Value<double?>("diameter") ?? 0.0;
+                    double firstPitch = row0.Value<double?>("pitch") ?? 0.0;
+                    if (firstDiameter <= 0)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER", "regions[0].diameter must be > 0 meters.");
+                    if (firstPitch <= 0)
+                    {
+                        // In height_and_revolution mode, caller may omit pitch on row 0; derive from first segment slope.
+                        var row1 = regionsArr[1] as JObject;
+                        double h1 = row1?.Value<double?>("height") ?? 0.0;
+                        double r1 = row1?.Value<double?>("revolution") ?? 0.0;
+                        if (definedByStr == "height_and_revolution" && h1 > 0 && r1 > 0)
+                            firstPitch = h1 / r1;
+                        else
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", "regions[0].pitch must be > 0 meters.");
+                    }
+
+                    var featureMgr = modelDoc.FeatureManager;
+                    // SolidWorks 2025 (swVersion 33) reliably materializes variable-pitch helices through
+                    // swHelixDefinedByHeightAndRevolution with AddVariablePitchHelixSegment(height, diameter, rev),
+                    // where SolidWorks integrates each region linearly: dh = (r_i - r_{i-1}) * (p_{i-1} + p_i) / 2.
+                    // Converting pitch_and_revolution and height_and_pitch tables via that exact inverse produces
+                    // identical (revolution, pitch, height, diameter) readbacks in IHelixFeatureData for all 3 modes.
+                    var segHeights = new List<double>();
+                    var segDias = new List<double>();
+                    var segRevs = new List<double>();
+                    double prevRev = 0.0;
+                    double prevHeight = 0.0;
+                    double prevPitch = firstPitch;
+
+                    for (int i = 1; i < regionsArr.Count; i++)
+                    {
+                        var row = regionsArr[i] as JObject;
+                        if (row == null)
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", $"regions[{i}] must be an object.");
+                        double dia = row.Value<double?>("diameter") ?? firstDiameter;
+                        if (dia <= 0)
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", $"regions[{i}].diameter must be > 0 meters.");
+
+                        double hgt, rev, pit;
+                        if (definedByStr == "pitch_and_revolution")
+                        {
+                            rev = row.Value<double?>("revolution") ?? 0.0;
+                            pit = row.Value<double?>("pitch") ?? 0.0;
+                            if (rev <= prevRev || pit <= 0)
+                                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                    "INVALID_PARAMETER", $"regions[{i}] requires strictly increasing revolution (> {prevRev}) and pitch > 0 for pitch_and_revolution.");
+                            hgt = prevHeight + (rev - prevRev) * 0.5 * (prevPitch + pit);
+                        }
+                        else if (definedByStr == "height_and_revolution")
+                        {
+                            hgt = row.Value<double?>("height") ?? 0.0;
+                            rev = row.Value<double?>("revolution") ?? 0.0;
+                            if (hgt <= prevHeight || rev <= prevRev)
+                                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                    "INVALID_PARAMETER", $"regions[{i}] requires strictly increasing height (> {prevHeight}) and revolution (> {prevRev}) for height_and_revolution.");
+                            pit = 2.0 * (hgt - prevHeight) / (rev - prevRev) - prevPitch;
+                            if (pit <= 0)
+                                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                    "INVALID_PARAMETER", $"regions[{i}] implies non-positive end pitch ({pit:G6} m) from prevPitch={prevPitch:G6}, dh={hgt - prevHeight:G6}, drev={rev - prevRev:G6}.");
+                        }
+                        else // height_and_pitch
+                        {
+                            hgt = row.Value<double?>("height") ?? 0.0;
+                            pit = row.Value<double?>("pitch") ?? 0.0;
+                            if (hgt <= prevHeight || pit <= 0)
+                                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                    "INVALID_PARAMETER", $"regions[{i}] requires strictly increasing height (> {prevHeight}) and pitch > 0 for height_and_pitch.");
+                            rev = prevRev + 2.0 * (hgt - prevHeight) / (prevPitch + pit);
+                        }
+
+                        segHeights.Add(hgt);
+                        segDias.Add(dia);
+                        segRevs.Add(rev);
+                        prevRev = rev;
+                        prevHeight = hgt;
+                        prevPitch = pit;
+                    }
+
+                    int apiHelixDef = (int)swHelixDefinedBy_e.swHelixDefinedByHeightAndRevolution;
+                    bool started = featureMgr.InsertVariablePitchHelix(reverse, clockwise, apiHelixDef, startAngle);
+                    if (!started)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "HELIX_FAILED", $"InsertVariablePitchHelix returned false for base sketch '{sketchName}'. Ensure the sketch contains a single circle.");
+
+                    bool okFirst = featureMgr.AddVariablePitchHelixFirstPitchAndDiameter(firstPitch, firstDiameter);
+                    if (!okFirst)
+                    {
+                        try { featureMgr.EndVariablePitchHelix(); } catch { }
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "HELIX_FAILED", $"AddVariablePitchHelixFirstPitchAndDiameter(pitch={firstPitch}, diameter={firstDiameter}) returned false.");
+                    }
+
+                    for (int idxSeg = 0; idxSeg < segHeights.Count; idxSeg++)
+                    {
+                        bool okSeg = featureMgr.AddVariablePitchHelixSegment(segHeights[idxSeg], segDias[idxSeg], segRevs[idxSeg]);
+                        if (!okSeg)
+                        {
+                            try { featureMgr.EndVariablePitchHelix(); } catch { }
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "HELIX_FAILED", $"AddVariablePitchHelixSegment failed at regions[{idxSeg + 1}] (height={segHeights[idxSeg]}, dia={segDias[idxSeg]}, rev={segRevs[idxSeg]}).");
+                        }
+                    }
+
+                    helixFeature = featureMgr.EndVariablePitchHelix() as IFeature;
+                }
+
+                if (helixFeature == null)
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "HELIX_FAILED", $"Helix creation returned null for base sketch '{sketchName}' (mode={mode}, defined_by={definedByStr}). Ensure the base sketch contains a single circle.");
+
+                try { modelDoc.EditRebuild3(); } catch { }
+                modelDoc.ClearSelection2(true);
+
+                string createdName = helixFeature.Name;
+                var helixGeom = new JObject
+                {
+                    ["feature_name"] = createdName,
+                    ["mode"] = mode,
+                    ["defined_by"] = definedByStr,
+                    ["base_sketch"] = sketchName
+                };
+                try
+                {
+                    var hdata = helixFeature.GetDefinition() as IHelixFeatureData;
+                    if (hdata != null)
+                    {
+                        helixGeom["variable_pitch"] = hdata.VariablePitch;
+                        helixGeom["clockwise"] = hdata.Clockwise;
+                        helixGeom["reverse"] = hdata.ReverseDirection;
+                        helixGeom["start_angle"] = R6(hdata.StartingAngle);
+                        if (hdata.VariablePitch)
+                        {
+                            int count = hdata.PitchCount;
+                            helixGeom["region_count"] = count;
+                            var readRegions = new JArray();
+                            for (int idx = 1; idx <= count; idx++)
+                            {
+                                try
+                                {
+                                    double rv = hdata.GetRegionParameterAtIndex(idx, (int)swVariablePitchHelixRegionParameter_e.swVariablePitchHelixRegionParameter_Revolution);
+                                    double pt = hdata.GetRegionParameterAtIndex(idx, (int)swVariablePitchHelixRegionParameter_e.swVariablePitchHelixRegionParameter_Pitch);
+                                    double ht = hdata.GetRegionParameterAtIndex(idx, (int)swVariablePitchHelixRegionParameter_e.swVariablePitchHelixRegionParameter_Height);
+                                    double dm = hdata.GetRegionParameterAtIndex(idx, (int)swVariablePitchHelixRegionParameter_e.swVariablePitchHelixRegionParameter_Diameter);
+                                    readRegions.Add(new JObject
+                                    {
+                                        ["index"] = idx,
+                                        ["revolution"] = R6(rv),
+                                        ["pitch"] = R6(pt),
+                                        ["height"] = R6(ht),
+                                        ["diameter"] = R6(dm)
+                                    });
+                                }
+                                catch { }
+                            }
+                            helixGeom["regions"] = readRegions;
+                        }
+                        else
+                        {
+                            helixGeom["height"] = R6(hdata.Height);
+                            helixGeom["pitch"] = R6(hdata.Pitch);
+                            helixGeom["revolutions"] = R6(hdata.Revolution);
+                        }
+                    }
+                }
+                catch { }
+
+                var response = new ExecutionResponse
+                {
+                    OperationId = request.OperationId,
+                    Status = "COMPLETED",
+                    Verified = true,
+                    StateVersion = _guard.GetCurrentStateVersion() + 1,
+                    CadState = new CadState
+                    {
+                        StateVersion = _guard.GetCurrentStateVersion() + 1,
+                        ActiveDocument = modelDoc.GetTitle(),
+                        DocumentType = "PART",
+                        ActiveSketch = null,
+                        Features = new List<string> { createdName },
+                        Dimensions = new List<string>()
+                    },
+                    ResultGeometry = helixGeom,
                     Error = null
                 };
 

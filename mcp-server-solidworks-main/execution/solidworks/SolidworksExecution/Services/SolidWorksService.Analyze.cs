@@ -190,7 +190,9 @@ namespace SolidworksExecution.Services
                     double[] near = ParseVec3(p?.Value<string>("near"));
                     double[] axis = ParseVec3(p?.Value<string>("axis"));
                     int k = p?.Value<int?>("k") ?? 0;
-                    JObject faceAnalysis = ReadFaces(partDoc, near, k, axis);
+                    double[][] points = ParsePoints(p?.Value<string>("points"));
+                    double planeTol = Math.Max(0.001, p?.Value<double?>("plane_tol") ?? 0.05);
+                    JObject faceAnalysis = ReadFaces(partDoc, near, k, axis, points, planeTol);
                     results.Add(faceAnalysis.ToString(Newtonsoft.Json.Formatting.None));
                 }
                 else if (analysisType == "features")
@@ -1834,7 +1836,7 @@ namespace SolidworksExecution.Services
         {
             if (string.IsNullOrWhiteSpace(json)) return null;
             var parsed = JArray.Parse(json);
-            if (parsed.Count == 0 || parsed.Count > 64) throw new ArgumentException("points must hold 1-64 [x,y,z] entries.");
+            if (parsed.Count == 0 || parsed.Count > 256) throw new ArgumentException("points must hold 1-256 [x,y,z] entries.");
             var points = new double[parsed.Count][];
             for (int i = 0; i < parsed.Count; i++)
             {
@@ -1844,12 +1846,57 @@ namespace SolidworksExecution.Services
             return points;
         }
 
+        // Opt-in `points` on ReadFaces: for each planar face whose plane lies within `planeTol`
+        // (meters) of `pt`, projects `pt` onto the face plane and asks SolidWorks' own
+        // IFace2.GetClosestPointOn(px, py, pz) for the exact in-plane distance to the trimmed face
+        // (respecting outer curves, open arcs, splines, loft seams, and inner holes). Returns null
+        // for faraway planes so COM calls run only on nearby planar faces. Absent `points`, nothing
+        // runs and the output is byte-for-byte the historical dump.
+        private static void AddOnFaceDistances(IFace2 face, JObject fj, double[][] points, double planeTol)
+        {
+            if (face == null || fj == null || points == null) return;
+            if (fj["planar"]?.Value<bool>() != true) return;
+            double[] normal = Vec3(fj["normal"]);
+            double[] origin = Vec3(fj["point"]);
+            if (normal == null || origin == null) return;
+            double nlen = Math.Sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+            if (nlen <= 1e-12) return;
+            double nx = normal[0] / nlen, ny = normal[1] / nlen, nz = normal[2] / nlen;
+
+            var dist = new JArray();
+            bool any = false;
+            foreach (var pt in points)
+            {
+                double h = (pt[0] - origin[0]) * nx + (pt[1] - origin[1]) * ny + (pt[2] - origin[2]) * nz;
+                double? d = null;
+                if (Math.Abs(h) <= planeTol)
+                {
+                    double px = pt[0] - h * nx;
+                    double py = pt[1] - h * ny;
+                    double pz = pt[2] - h * nz;
+                    try
+                    {
+                        object raw = face.GetClosestPointOn(px, py, pz);
+                        double[] r = raw as double[];
+                        if (r == null && raw is object[] oa)
+                            r = Array.ConvertAll(oa, o => Convert.ToDouble(o));
+                        if (r != null && r.Length >= 3)
+                            d = R6(Dist3(new[] { px, py, pz }, r));
+                    }
+                    catch { }
+                }
+                if (d.HasValue) { dist.Add(d.Value); any = true; } else dist.Add(JValue.CreateNull());
+            }
+            if (any) fj["plane_dist"] = dist;
+        }
+
         // Face list with a stable index — the twin of ReadEdges (ADR-027). The `i` matches the same
         // GetBodies2(swSolidBody,true) → GetFaces() enumeration create_sketch(on_face, face_index) walks,
         // so a caller picks a face to sketch on by index instead of a fragile coordinate pick. Per planar
         // face we report normal + area + a representative on-plane point; non-planar faces still get an
         // index (so the numbering stays aligned) but no normal.
-        private JObject ReadFaces(IPartDoc partDoc, double[] near = null, int k = 0, double[] axis = null)
+        private JObject ReadFaces(IPartDoc partDoc, double[] near = null, int k = 0, double[] axis = null,
+            double[][] points = null, double planeTol = 0.05)
         {
             var root = new JObject();
             var rankArr = new JArray();
@@ -1872,7 +1919,9 @@ namespace SolidworksExecution.Services
                         if (face == null) continue;
                         if (!filtering)
                         {
-                            rankArr.Add(BuildFaceJson(face, idx));
+                            var fj = BuildFaceJson(face, idx);
+                            if (points != null) AddOnFaceDistances(face, fj, points, planeTol);
+                            rankArr.Add(fj);
                         }
                         else
                         {
@@ -1894,13 +1943,20 @@ namespace SolidworksExecution.Services
                     }
                 }
             }
-            ExecLog.Write($"ReadFaces: faces={rankArr.Count} near={(near != null)} k={k}");
+            ExecLog.Write($"ReadFaces: faces={rankArr.Count} near={(near != null)} k={k} points={(points != null ? points.Length : 0)}");
             int totalCount = rankArr.Count;
 
             if (!filtering)
             {
                 root["face_count"] = totalCount;
                 root["faces"] = rankArr;
+                if (points != null)
+                {
+                    var probeArr = new JArray();
+                    foreach (var pt in points)
+                        probeArr.Add(new JArray { R6(pt[0]), R6(pt[1]), R6(pt[2]) });
+                    root["probe_points"] = probeArr;
+                }
                 return root;
             }
 
@@ -1915,6 +1971,7 @@ namespace SolidworksExecution.Services
                 var f = byIndex[i];
                 FetchFaceArea(f);   // the one key ranking never needed
                 var full = AssembleFace(f, i);
+                if (points != null) AddOnFaceDistances(f.Face, full, points, planeTol);
                 full["dist"] = jo["dist"].Value<double>();
                 facesOut.Add(full);
             }
@@ -1923,6 +1980,13 @@ namespace SolidworksExecution.Services
             root["near"] = new JArray { R6(near[0]), R6(near[1]), R6(near[2]) };
             if (k > 0) root["k"] = k;
             if (axis != null) root["axis"] = new JArray { R6(axis[0]), R6(axis[1]), R6(axis[2]) };
+            if (points != null)
+            {
+                var probeArr = new JArray();
+                foreach (var pt in points)
+                    probeArr.Add(new JArray { R6(pt[0]), R6(pt[1]), R6(pt[2]) });
+                root["probe_points"] = probeArr;
+            }
             root["faces"] = facesOut;
             return root;
         }

@@ -64,6 +64,8 @@ _PAIRS = {
     "extrude_ends":          ir_schema.EXTRUDE_ENDS,
     "pattern_directions":    ir_schema.PATTERN_DIRECTIONS,
     "chamfer_types":         ir_schema.CHAMFER_TYPES,
+    "draft_propagations":    ir_schema.DRAFT_PROPAGATIONS,
+    "draft_volume_expects":  ir_schema.DRAFT_VOLUME_EXPECTS,
     "bend_positions":        ir_schema.BEND_POSITIONS,
     "edge_flange_positions": ir_schema.EDGE_FLANGE_POSITIONS,
     "mate_types":            ir_schema.MATE_TYPES,

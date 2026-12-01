@@ -42,6 +42,17 @@ EDIT_ALLOWLIST = {
             "chamfer_flip",
         },
     },
+    "add_draft": {
+        "required": {"face_indices", "neutral_face_index", "angle"},
+        "allowed": {
+            "face_indices",
+            "neutral_face_index",
+            "angle",
+            "flip_direction",
+            "propagate",
+            "volume_expect",
+        },
+    },
     "create_pattern": {
         "required": {"pattern_type"},
         "allowed": {
@@ -110,6 +121,10 @@ EDIT_ALLOWLIST = {
 EDIT_FEATURE_ACTIONS = {"suppress", "unsuppress", "delete", "rename"}
 EDGE_FEATURE_TYPES = {"fillet", "chamfer"}
 CHAMFER_TYPES = {"distance_angle", "distance_distance"}
+DRAFT_ANGLE_MIN_RAD = 1e-4
+DRAFT_ANGLE_MAX_RAD = math.pi / 2.0
+DRAFT_PROPAGATE_VALUES = {0, 1, 2, 3, 4}
+DRAFT_VOLUME_EXPECTS = {"any", "increase", "decrease"}
 PATTERN_TYPES = {"linear", "circular", "mirror"}
 PATTERN_DIRECTIONS = {"X", "Y", "Z"}
 REFERENCE_TYPES = {"plane", "axis", "point"}
@@ -417,6 +432,58 @@ def _validate_edit_params(index, tool, params):
             raise ValueError(
                 f"{label} requires edge_indices, edges_json, or ex/ey/ez"
             )
+        return
+
+    if tool == "add_draft":
+        raw_faces = params["face_indices"]
+        if isinstance(raw_faces, list):
+            indices = raw_faces
+        else:
+            indices = _json_array(raw_faces, f"{label}.face_indices")
+        if not indices or any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in indices
+        ):
+            raise ValueError(
+                f"{label}.face_indices must contain one or more non-negative integers"
+            )
+        if len(set(indices)) != len(indices):
+            raise ValueError(f"{label}.face_indices must not contain duplicates")
+        params["face_indices"] = json.dumps(indices, separators=(",", ":"))
+
+        neutral = params["neutral_face_index"]
+        if isinstance(neutral, bool) or not isinstance(neutral, int) or neutral < 0:
+            raise ValueError(
+                f"{label}.neutral_face_index must be a non-negative integer"
+            )
+        if neutral in indices:
+            raise ValueError(
+                f"{label}.neutral_face_index must not appear in face_indices"
+            )
+
+        _require_number(params["angle"], f"{label}.angle", positive=True)
+        if not (DRAFT_ANGLE_MIN_RAD <= params["angle"] <= DRAFT_ANGLE_MAX_RAD):
+            raise ValueError(
+                f"{label}.angle must be in RADIANS [{DRAFT_ANGLE_MIN_RAD}, "
+                f"{DRAFT_ANGLE_MAX_RAD:.6f}] (not degrees)"
+            )
+        if "flip_direction" in params and not isinstance(
+            params["flip_direction"], bool
+        ):
+            raise ValueError(f"{label}.flip_direction must be a boolean")
+        if "propagate" in params:
+            prop = params["propagate"]
+            if isinstance(prop, bool) or prop not in DRAFT_PROPAGATE_VALUES:
+                raise ValueError(
+                    f"{label}.propagate must be an integer in 0..4"
+                )
+        if "volume_expect" in params:
+            vol = params["volume_expect"]
+            if not isinstance(vol, str) or vol not in DRAFT_VOLUME_EXPECTS:
+                raise ValueError(
+                    f"{label}.volume_expect must be one of: "
+                    f"{', '.join(sorted(DRAFT_VOLUME_EXPECTS))}"
+                )
         return
 
     if tool == "create_pattern":

@@ -121,7 +121,9 @@
     "axis_x2": "number (revolve only — X of second endpoint of centerline segment)",
     "axis_y2": "number (revolve only — Y of second endpoint of centerline segment; default 0.001)",
     "is_cut": "boolean (revolve and sweep — optional, default false. revolve: FeatureRevolve2's 4th argument IsCut, so the revolved profile removes material — the feature_graph revolve node's operation='cut' lowers to this. sweep: calls InsertCutSwept5 (22 args, reflected) instead of InsertProtrusionSwept4 (20 args) on the SAME profile mark 1 / path mark 4 selection, and the result is verified by a real volume DECREASE measured on the unrounded body volume plus the feature's presence in the tree, so a profile swept through air fails SWEEP_CUT_VOLUME_NOT_REDUCED instead of reporting success. Refused for 'boss' and 'loft' (INVALID_PARAMETER: a boss adds material, and no loft-cut form is exposed here); tolerated-but-redundant for feature_type='cut', which is already a removal)",
-    "path_sketch": "string (sweep only — name of the sketch containing the sweep path)",
+    "path_sketch": "string (sweep only — name of the sketch OR helix/reference curve feature containing the sweep path; selected with Mark=4)",
+    "circular_profile_diameter": "number (sweep only, optional, > 0 meters — enables SolidWorks built-in CircularProfile sweep along path_sketch with no profile sketch required; works for both boss and cut)",
+    "merge": "boolean (sweep boss only, optional, default true — merge swept solid with existing bodies)",
     "profiles": "string (loft only — JSON array of sketch names e.g. '[\"Sketch1\",\"Sketch2\"]', minimum 2)",
     "guide_curves": "string (loft only, optional — JSON array of open guide-curve sketch names e.g. '[\"Sketch3\",\"Sketch4\"]', one curve per sketch, selected with Mark=2; each guide must intersect every profile contour)",
     "start_tangency": "string (loft only, optional, default 'none': 'none' | 'normal_to_profile' | 'all_faces')",
@@ -136,6 +138,28 @@
    }
   },
   "output": "→ see execution-response.json. For feature_type='sweep' with is_cut=true, result_geometry adds {swept_cut, swept_cut_type, profile_sketch, path_sketch, volume_before, volume_after, volume_delta, volume_direction='decrease', faces_before/edges_before/vertices_before and the post-cut faces/edges/vertices}. Swept-cut failure codes: INVALID_PARAMETER, PROFILE_NOT_FOUND, SKETCH_NOT_FOUND, SWEEP_CUT_FAILED (null return, nothing added), SWEEP_CUT_NOT_PERSISTED, SWEEP_CUT_VOLUME_UNREADABLE, SWEEP_CUT_VOLUME_NOT_REDUCED"
+ },
+ "create_helix": {
+  "description": "Creates a 3D Helix/Spiral reference curve from a single-circle base sketch. Supports constant pitch (IModelDoc2.InsertHelix) and variable pitch (IFeatureManager.InsertVariablePitchHelix + AddVariablePitchHelixFirstPitchAndDiameter + AddVariablePitchHelixSegment + EndVariablePitchHelix). On SolidWorks 2025, variable-pitch modes pitch_and_revolution and height_and_pitch are analytically converted to HeightAndRevolution via the exact trapezoidal integral dh = drev * (p_prev + p_curr) / 2 so IHelixFeatureData reads back the exact requested (revolution, pitch, height, diameter) table. Right-hand helix: clockwise=false with reverse=false (or both true).",
+  "input": {
+   "operation_id": "string (required, unique idempotency key)",
+   "state_version": "integer (required, must match current execution state)",
+   "params": {
+    "sketch_name": "string (optional — runtime name of base single-circle sketch; defaults to active sketch)",
+    "mode": "string (optional, default 'constant': 'constant' | 'variable')",
+    "defined_by": "string (optional, default 'pitch_and_revolution': 'pitch_and_revolution' | 'height_and_revolution' | 'height_and_pitch' | 'spiral' (constant only))",
+    "pitch": "number (constant pitch_and_revolution/height_and_pitch/spiral: meters > 0)",
+    "revolutions": "number (constant pitch_and_revolution/height_and_revolution/spiral: > 0)",
+    "height": "number (constant height_and_revolution/height_and_pitch: meters > 0)",
+    "regions": "array or JSON string (variable mode, >= 2 objects: row 0 = {pitch, diameter}; rows 1+ = {revolution|height, pitch?, diameter?})",
+    "reverse": "boolean (optional, default false — flip axial direction)",
+    "clockwise": "boolean (optional, default false — false = right-hand when reverse=false)",
+    "start_angle": "number (optional, default 0 — start angle in RADIANS)",
+    "taper_angle": "number (constant mode optional, default 0 — taper half-angle in RADIANS)",
+    "taper_outward": "boolean (constant mode optional, default false)"
+   }
+  },
+  "output": "→ see execution-response.json (CadState.Features = [created helix feature name]; result_geometry carries verified IHelixFeatureData readback including regions[] for variable pitch)"
  },
  "create_rib": {
   "description": "Creates a RIB feature from the ACTIVE sketch (consumed, like extrude_feature). The profile is OPEN geometry — typically a single line whose extensions hit existing walls (e.g. the diagonal of an L-bracket); SolidWorks extends and thickens it. Uses IFeatureManager.InsertRib (void-returning — creation is verified from the feature tree; a no-op result is retried with the material direction flipped before failing RIB_FAILED). Draft parameters deliberately not exposed in v1.",
@@ -412,7 +436,9 @@
     "to_feature": "string (optional, feature_map only — end the walk at this tree feature name; default = tree end)",
     "near": "string (optional, edges/faces only — JSON '[x,y,z]' in meters; return only entities nearest this point instead of the full dump, each annotated with dist and its stable index i; blank = full dump, backward compatible)",
     "k": "integer (optional, edges/faces only — keep only the k nearest to 'near'; 0 = no cap)",
-    "axis": "string (optional, edges/faces only — JSON '[x,y,z]'; keep only entities whose direction is ~parallel to axis: faces filter by planar NORMAL, edges by chord direction)"
+    "axis": "string (optional, edges/faces only — JSON '[x,y,z]'; keep only entities whose direction is ~parallel to axis: faces filter by planar NORMAL, edges by chord direction)",
+    "points": "string (optional, edges/faces only — JSON array of 1-256 '[x,y,z]' points in meters; edges emit on_dist[j] from IEdge.GetClosestPointOn, planar faces within plane_tol emit plane_dist[j] from IFace2.GetClosestPointOn after orthogonal projection onto the face plane, plus top-level probe_points)",
+    "plane_tol": "number (optional, faces with points only — max perpendicular plane offset in meters to probe a planar face; default 0.05)"
    }
   },
   "output": "→ see execution-response.json — results encoded in CadState.Features list. mass_properties/geometry: flat 'key=value' strings, ending with bbox_min/bbox_max/bbox_size — JSON [x,y,z] triples in METERS, the axis-aligned box enclosing all SOLID bodies (exact extents from IBody2.GetExtremePoint along +/-X/Y/Z per body, falling back to that body's IBody2.GetBodyBox only if an extreme-point call fails, min/max taken across bodies; part documents only, and a part with no solid body emits no bbox keys). edges: a single JSON string {edge_count, edges:[{i,start,end,mid,length?,kind?,center?,normal?,radius?}]} — closed edges carry length; a closed edge that is a FULL circle also carries kind='circle', center [x,y,z], normal [x,y,z] (the circle's own axis) and radius, all in meters and APPENDED after the pre-existing keys. normal + the sign of the center along it is what tells a bore MOUTH circle from the identical circle at the far end of the same bore. faces: a single JSON string {face_count, faces:[{i, planar, area, normal?, point?, kind?, origin?, axis?, radius?, major_radius?, minor_radius?, half_angle?}]} — normal/point only for planar faces; curved faces carry kind plus that kind's parameters (meters, radians, rounded to 6 decimals; the raw COM layouts are recorded in SolidWorksService.Analyze.cs): 'cylinder' {origin, axis, radius}; 'torus' {origin, axis, major_radius (measured to the tube CENTRELINE), minor_radius (the tube)} — a rim fillet of r over a hole of radius R reads major_radius = R + r; 'sphere' {origin, radius}; 'cone' {origin (a point ON the axis, NOT the apex), axis, radius (section radius AT origin), half_angle (RADIANS between the axis and the surface)} — apex = origin + axis * (radius / tan(half_angle)). features: a single consolidated JSON string {feature_count, features[], equations[]} — sketches carry a summary (counts [+circle]); NO raw segments. sketch: a single JSON string {name, sketch:{counts, segments[]}, plane} for the one named sketch. feature_map: a single JSON string {feature_count, map:[{feature, type, suppressed?, delta:{faces,edges,vertices}, consumed_edges:[{mid,len}], created_faces:[{point, normal?, planar, area}]}]} — coords in meters rounded to 6 decimals; delta/consumed/created present only for unsuppressed solid-affecting features (sketches/ref geometry are listed name+type only)."

@@ -163,6 +163,7 @@ class FakePort(ExecutionPort):
         _names = {"add_reference_geometry": "Düzlem1",
                   "extrude_feature": "Ekstrüzyon%d" % self._sv,
                   "add_edge_feature": "Radyus%d" % self._sv,
+                  "create_helix": "Helezon%d" % self._sv,
                   "create_rib": "Feder%d" % self._sv,
                   "create_pattern": "DairPatern%d" % self._sv,
                   "sheet_metal_feature": "SacFeature%d" % self._sv}
@@ -2751,3 +2752,123 @@ def test_schema_version_must_be_one_the_compiler_implements():
     errors = validate({"schema_version": "0.9.0", "units": "meters", "nodes": [box]})
     assert errors and "write '0.8.0-draft'" in errors[0]
     assert validate({"units": "meters", "nodes": [box]})
+
+
+# --- helix (constant + variable pitch) & circular-profile sweep (P1) ---
+
+def test_constant_helix_and_circular_sweep_compile_and_lower():
+    g = {
+        "schema_version": "0.8.0-draft",
+        "units": "meters",
+        "nodes": [
+            {"id": "coil_circle", "type": "sketch", "ref": {"datum": "top"},
+             "profile": [{"kind": "circle", "diameter": 0.016}]},
+            {"id": "spring_helix", "type": "helix", "sketch": "coil_circle",
+             "mode": "constant", "defined_by": "pitch_and_revolution",
+             "pitch": 0.006, "revolutions": 4.0, "clockwise": False},
+            {"id": "wire", "type": "sweep", "path": "spring_helix",
+             "circular_profile_diameter": 0.002},
+        ],
+    }
+    port = FakePort()
+    r = compile_and_run(port, g)
+    assert r.status == "COMPLETED", r.to_dict()
+    helix_calls = [p for t, p in port.calls if t == "create_helix"]
+    assert len(helix_calls) == 1
+    assert helix_calls[0]["mode"] == "constant"
+    assert helix_calls[0]["defined_by"] == "pitch_and_revolution"
+    assert helix_calls[0]["pitch"] == 0.006
+    assert helix_calls[0]["revolutions"] == 4.0
+    assert helix_calls[0]["sketch_name"].startswith("Çizim")
+    sweep_calls = [p for t, p in port.calls if t == "extrude_feature" and p.get("feature_type") == "sweep"]
+    assert len(sweep_calls) == 1
+    assert sweep_calls[0]["circular_profile_diameter"] == 0.002
+    assert sweep_calls[0]["path_sketch"].startswith("Helezon")
+    assert "is_cut" not in sweep_calls[0]
+
+
+def test_variable_helix_inherits_base_diameter_and_supports_swept_cut():
+    g = {
+        "schema_version": "0.8.0-draft",
+        "units": "meters",
+        "nodes": [
+            {"id": "base", "type": "box", "ref": {"datum": "top"},
+             "width": 0.04, "depth": 0.04, "height": 0.05},
+            {"id": "base_circle", "type": "sketch", "ref": {"datum": "top"},
+             "profile": [{"kind": "circle", "diameter": 0.016}]},
+            {"id": "var_helix", "type": "helix", "sketch": "base_circle",
+             "defined_by": "pitch_and_revolution",
+             "regions": [
+                 {"pitch": 0.00205},
+                 {"revolution": 0.75, "pitch": 0.00205},
+                 {"revolution": 1.0, "pitch": 0.006},
+                 {"revolution": 7.0, "pitch": 0.006},
+                 {"revolution": 7.25, "pitch": 0.00205},
+                 {"revolution": 8.0, "pitch": 0.00205},
+             ]},
+            {"id": "groove", "type": "sweep", "path": "var_helix",
+             "circular_profile_diameter": 0.002, "operation": "cut"},
+        ],
+    }
+    port = FakePort()
+    r = compile_and_run(port, g)
+    assert r.status == "COMPLETED", r.to_dict()
+    helix_calls = [p for t, p in port.calls if t == "create_helix"]
+    assert len(helix_calls) == 1
+    assert helix_calls[0]["mode"] == "variable"
+    assert len(helix_calls[0]["regions"]) == 6
+    assert all(row["diameter"] == 0.016 for row in helix_calls[0]["regions"])
+    sweep_calls = [p for t, p in port.calls if t == "extrude_feature" and p.get("feature_type") == "sweep"]
+    assert len(sweep_calls) == 1
+    assert sweep_calls[0]["is_cut"] is True
+    assert sweep_calls[0]["circular_profile_diameter"] == 0.002
+
+
+def test_helix_and_circular_sweep_validation_errors():
+    from pycompiler.ir_schema import validate
+    # Non-circle base sketch rejected
+    g_rect = {"schema_version": "0.8.0-draft", "units": "meters", "nodes": [
+        {"id": "s1", "type": "sketch", "ref": {"datum": "top"},
+         "profile": [{"kind": "rectangle", "width": 0.02, "height": 0.02}]},
+        {"id": "h1", "type": "helix", "sketch": "s1", "pitch": 0.005, "revolutions": 3},
+    ]}
+    assert any("single" in e or "one non-construction circle" in e for e in validate(g_rect))
+
+    # Non-monotonic variable helix rejected
+    g_nonmono = {"schema_version": "0.8.0-draft", "units": "meters", "nodes": [
+        {"id": "s1", "type": "sketch", "ref": {"datum": "top"},
+         "profile": [{"kind": "circle", "diameter": 0.016}]},
+        {"id": "h1", "type": "helix", "sketch": "s1", "regions": [
+            {"pitch": 0.002}, {"revolution": 2.0, "pitch": 0.006}, {"revolution": 1.5, "pitch": 0.006},
+        ]},
+    ]}
+    assert any("strictly increase" in e for e in validate(g_nonmono))
+
+    # Implied non-positive end pitch in height_and_revolution rejected
+    g_bad_slope = {"schema_version": "0.8.0-draft", "units": "meters", "nodes": [
+        {"id": "s1", "type": "sketch", "ref": {"datum": "top"},
+         "profile": [{"kind": "circle", "diameter": 0.016}]},
+        {"id": "h1", "type": "helix", "sketch": "s1", "defined_by": "height_and_revolution", "regions": [
+            {"pitch": 0.010}, {"height": 0.002, "revolution": 1.0},
+        ]},
+    ]}
+    assert any("non-positive end pitch" in e for e in validate(g_bad_slope))
+
+    # Sweep with both sketch and circular_profile_diameter rejected
+    g_both = {"schema_version": "0.8.0-draft", "units": "meters", "nodes": [
+        {"id": "s1", "type": "sketch", "ref": {"datum": "top"},
+         "profile": [{"kind": "circle", "diameter": 0.016}]},
+        {"id": "h1", "type": "helix", "sketch": "s1", "pitch": 0.006, "revolutions": 3},
+        {"id": "prof", "type": "sketch", "ref": {"datum": "front"},
+         "profile": [{"kind": "circle", "diameter": 0.002}]},
+        {"id": "w1", "type": "sweep", "path": "h1", "sketch": "prof", "circular_profile_diameter": 0.002},
+    ]}
+    assert any("mutually exclusive" in e for e in validate(g_both))
+
+    # start_angle in degrees rejected
+    g_deg = {"schema_version": "0.8.0-draft", "units": "meters", "nodes": [
+        {"id": "s1", "type": "sketch", "ref": {"datum": "top"},
+         "profile": [{"kind": "circle", "diameter": 0.016}]},
+        {"id": "h1", "type": "helix", "sketch": "s1", "pitch": 0.006, "revolutions": 3, "start_angle": 90},
+    ]}
+    assert any("RADIANS" in e for e in validate(g_deg))

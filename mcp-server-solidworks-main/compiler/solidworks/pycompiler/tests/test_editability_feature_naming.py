@@ -58,6 +58,16 @@ class RenameTrackingPort(FakePort):
                 "cadState": {"features": [tname]},
                 "result_geometry": {"cosmetic_thread": tname},
             }
+        if tool == "add_draft":
+            self.calls.append((tool, dict(params)))
+            self._sv += 1
+            dname = "Draft_%d" % self._sv
+            return {
+                "status": "COMPLETED",
+                "stateVersion": self._sv,
+                "cadState": {"features": [dname]},
+                "result_geometry": {"draft": dname},
+            }
         return super().execute(tool, params, state_version)
 
 
@@ -228,3 +238,23 @@ def test_adapter_ir_execution_port_preserves_native_feature_names_by_default(mon
     monkeypatch.setenv("DSH_SEMANTIC_FEATURE_NAMES", "1")
     assert ir_execution_port.run_feature_graph({"nodes": []}) == "ok"
     assert captured["semantic_feature_names"] is True
+
+
+def test_draft_node_is_tracked_and_renamed_when_semantic_names_enabled():
+    graph = {
+        "schema_version": "0.8.0-draft",
+        "units": "meters",
+        "nodes": [
+            {"id": "housing_block", "type": "box", "ref": {"datum": "top"},
+             "width": 0.05, "depth": 0.05, "height": 0.05},
+            {"id": "wall_draft", "type": "draft",
+             "neutral_face": {"near": [0.0, 0.0, 0.0]},
+             "faces": [{"near": [0.025, 0.025, 0.0]}, {"near": [-0.025, 0.025, 0.0]}],
+             "angle": 0.052360},
+        ],
+    }
+    port = RenameTrackingPort(faces=_BOX_FACES)
+    res = compile_and_run(port, graph, semantic_feature_names=True)
+    assert res.status == "COMPLETED", res.to_dict()
+    assert res.feature_map["wall_draft"]["primary_feature"] == "wall_draft"
+    assert res.feature_map["wall_draft"]["tree_features"] == ["wall_draft"]

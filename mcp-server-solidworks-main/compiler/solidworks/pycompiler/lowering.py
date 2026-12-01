@@ -29,7 +29,8 @@ from .errors import FeatureError
 # Shared vocabulary, NOT re-declared here: a second copy of "what counts as a through depth"
 # would let the validator and the lowering drift apart on exactly the token that decides a cut's
 # end condition. ir_schema imports only contours/thread_table, so this is not a cycle.
-from .ir_schema import THROUGH_DEPTHS, THREAD_CLASSES, THREAD_STANDARD_ENUM
+from .ir_schema import (DRAFT_PROPAGATION_ENUM, THROUGH_DEPTHS, THREAD_CLASSES,
+                        THREAD_STANDARD_ENUM)
 
 Op = namedtuple("Op", ["tool", "params", "note"])
 
@@ -370,16 +371,70 @@ def lower_rib(node):
     return [Op("create_rib", params, "rib t=%g" % float(node["thickness"]))]
 
 
+def lower_helix(node, base_diameter=None):
+    """helix -> ONE create_helix op consuming an earlier base-circle sketch by runtime name.
+    Supports both constant-pitch (InsertHelix) and variable-pitch (InsertVariablePitchHelix)
+    curves. Variable regions inherit base_diameter when a row omits 'diameter'."""
+    has_regions = node.get("regions") is not None
+    mode = node.get("mode") or ("variable" if has_regions else "constant")
+    defined_by = node.get("defined_by", "pitch_and_revolution")
+    params = {
+        "sketch_name": node_feature(node["sketch"]),
+        "mode": mode,
+        "defined_by": defined_by,
+    }
+    if node.get("reverse") is True:
+        params["reverse"] = True
+    if node.get("clockwise") is True:
+        params["clockwise"] = True
+    if node.get("start_angle") is not None:
+        params["start_angle"] = float(node["start_angle"])
+
+    if mode == "constant":
+        for key in ("pitch", "revolutions", "height", "taper_angle"):
+            if node.get(key) is not None:
+                params[key] = float(node[key])
+        if node.get("taper_outward") is True:
+            params["taper_outward"] = True
+        note = "constant helix (%s) from sketch %s" % (defined_by, node["sketch"])
+    else:
+        rows = []
+        for row in node["regions"]:
+            out = {}
+            for key in ("revolution", "pitch", "height", "diameter"):
+                if row.get(key) is not None:
+                    out[key] = float(row[key])
+            if "diameter" not in out and base_diameter is not None:
+                out["diameter"] = float(base_diameter)
+            rows.append(out)
+        params["regions"] = rows
+        note = "variable helix (%s, %d stations) from sketch %s" % (defined_by, len(rows), node["sketch"])
+    return [Op("create_helix", params, note)]
+
+
 def lower_sweep(node):
-    """sweep -> ONE extrude_feature(sweep). The PROFILE is the ACTIVE sketch (the immediately
-    preceding sketch node — the tool captures its name and exits it, like extrude); the PATH
-    sketch is selected BY NAME, so `path_sketch` carries the node_feature sentinel and the
-    compiler substitutes the path node's RUNTIME sketch name (recorded from create_sketch's
-    activeSketch — localization/numbering-proof, same principle as loft's profiles).
-    Boss-only: the execution surface has no sweep cut."""
-    return [Op("extrude_feature",
-               {"feature_type": "sweep", "path_sketch": node_feature(node["path"])},
-               "sweep along path node %s" % node["path"])]
+    """sweep -> ONE extrude_feature(sweep).
+    Profile is EITHER the ACTIVE sketch (immediately preceding sketch node) OR a built-in circular
+    section (`circular_profile_diameter`, no profile sketch needed — ideal for springs along a
+    helix). `path_sketch` carries the node_feature sentinel resolved to the runtime name of the
+    earlier sketch OR helix node.
+    operation: 'boss' (default) adds material (InsertProtrusionSwept4); 'cut' removes material
+    (is_cut=True -> InsertCutSwept5, verified by volume decrease). Omitted operation/circular
+    diameter emits byte-identical params to the historical boss path."""
+    is_cut = node.get("operation", "boss") == "cut"
+    params = {"feature_type": "sweep", "path_sketch": node_feature(node["path"])}
+    if node.get("circular_profile_diameter") is not None:
+        params["circular_profile_diameter"] = float(node["circular_profile_diameter"])
+    if node.get("merge") is False:
+        params["merge"] = False
+    if is_cut:
+        params["is_cut"] = True
+    if node.get("circular_profile_diameter") is not None:
+        note = "sweep %s (circular D=%g m) along path node %s" % (
+            "cut" if is_cut else "boss", float(node["circular_profile_diameter"]), node["path"])
+    else:
+        note = "sweep %s along path node %s" % ("cut" if is_cut else "boss", node["path"])
+    return [Op("extrude_feature", params, note)]
 
 
 def lower_linear_pattern(node):
@@ -878,3 +933,34 @@ def lower_shell(node, face_indices):
     return [Op("create_shell", params,
                "shell t=%g outward=%s removing faces %s"
                % (float(node["thickness"]), bool(node.get("outward")), idx))]
+
+
+def lower_draft(node, neutral_face_index, face_indices):
+    """draft -> ONE add_draft over resolver-matched planar face indices about a planar neutral face.
+
+    ANGLE UNIT (load-bearing): InsertMultiFaceDraft takes RADIANS directly (and IDraftFeatureData2
+    reads back radians) — unlike revolve/chamfer/sketched_bend/edge_flange, NO degree conversion is
+    applied here (converting would draft 57x too far).
+
+    face_indices is serialized as a sorted JSON-array STRING (the create_shell / add_edge_feature
+    contract idiom). Optional params (flip_direction, propagate, volume_expect) are emitted only
+    when non-default, keeping payloads minimal and deterministic."""
+    idx = sorted(set(int(i) for i in face_indices))
+    angle_rad = float(node["angle"])
+    params = {
+        "face_indices": "[%s]" % ",".join(str(i) for i in idx),
+        "neutral_face_index": int(neutral_face_index),
+        "angle": angle_rad,
+    }
+    if node.get("flip") is True:
+        params["flip_direction"] = True
+    prop = node.get("propagate", "none")
+    if prop != "none":
+        params["propagate"] = DRAFT_PROPAGATION_ENUM[prop]
+    vol = node.get("volume_expect", "any")
+    if vol != "any":
+        params["volume_expect"] = vol
+    return [Op("add_draft", params,
+               "draft %.6g rad on faces %s about neutral #%d%s"
+               % (angle_rad, idx, int(neutral_face_index),
+                  " (flipped)" if node.get("flip") is True else ""))]
