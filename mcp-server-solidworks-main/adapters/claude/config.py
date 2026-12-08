@@ -22,15 +22,28 @@ TOOL_EXEC_TIMEOUT = float(os.getenv("HTTP_TOOL_TIMEOUT", "120"))
 ENSURE_TIMEOUT = float(os.getenv("ENSURE_TIMEOUT", "120"))
 
 # Auto-start of the execution server (so the user never has to launch the exe by hand).
-# Default points at the standard Debug build output, two dirs up from this adapter package
-# (adapters/claude → repo root → execution/solidworks/...). Override via .env if needed.
-_DEFAULT_EXE = os.path.normpath(
-    os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "..", "..",
-        "execution", "solidworks", "SolidworksExecution", "bin", "Debug", "SolidworksExecution.exe",
+# Prefer x64 Release build output, falling back to Release / x64 Debug / Debug.
+def _discover_default_exe() -> str:
+    bin_root = os.path.normpath(
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "..", "..",
+            "execution", "solidworks", "SolidworksExecution", "bin",
+        )
     )
-)
+    candidates = [
+        os.path.join(bin_root, "x64", "Release", "SolidworksExecution.exe"),
+        os.path.join(bin_root, "Release", "SolidworksExecution.exe"),
+        os.path.join(bin_root, "x64", "Debug", "SolidworksExecution.exe"),
+        os.path.join(bin_root, "Debug", "SolidworksExecution.exe"),
+    ]
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return cand
+    return candidates[0]
+
+
+_DEFAULT_EXE = _discover_default_exe()
 EXECUTION_EXE_PATH = os.getenv("EXECUTION_EXE_PATH", _DEFAULT_EXE)
 # How long to wait for a freshly-spawned server to answer /health before giving up.
 SERVER_SPAWN_TIMEOUT = float(os.getenv("SERVER_SPAWN_TIMEOUT", "20"))

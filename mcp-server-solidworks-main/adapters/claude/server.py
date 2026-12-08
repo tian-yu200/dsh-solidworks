@@ -567,6 +567,32 @@ def extrude_feature(
 
 
 # ---------------------------------------------------------------------------
+# Tool: create_projected_curve
+# ---------------------------------------------------------------------------
+@mcp.tool(structured_output=False)
+def create_projected_curve(
+    mode: Literal["sketch_on_sketch", "sketch_on_face"] = "sketch_on_sketch",
+    sketches: str = "[]",
+    sketch: str = "",
+    face_indices: str = "[]",
+    reverse: bool = False,
+) -> str:
+    """Create a 3D projected reference curve from two non-parallel 2D sketches
+    (sketch_on_sketch) or a 2D sketch projected onto model faces (sketch_on_face).
+    Usable as sweep path_sketch and loft guide_curves."""
+    params = {"mode": mode}
+    if reverse:
+        params["reverse"] = True
+    if mode == "sketch_on_sketch":
+        params["sketches"] = json.loads(sketches) if isinstance(sketches, str) else sketches
+    else:
+        if sketch:
+            params["sketch"] = sketch
+        params["face_indices"] = json.loads(face_indices) if isinstance(face_indices, str) else face_indices
+    return _call("create_projected_curve", params)
+
+
+# ---------------------------------------------------------------------------
 # Tool: create_helix
 # ---------------------------------------------------------------------------
 @mcp.tool(structured_output=False)

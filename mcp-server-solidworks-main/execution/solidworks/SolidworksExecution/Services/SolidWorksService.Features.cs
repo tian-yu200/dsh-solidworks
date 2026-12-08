@@ -41,21 +41,16 @@ namespace SolidworksExecution.Services
                         "UNSUPPORTED_FEATURE_TYPE",
                         $"feature_type '{featureType}' is not supported. Supported: boss, cut, revolve, sweep, loft.");
 
-                // is_cut = "the swept profile / revolved profile REMOVES material". It is honoured by the
-                // revolve branch (FeatureRevolve2's IsCut argument) and the sweep branch
-                // (InsertCutSwept5 instead of InsertProtrusionSwept4); the token is branch-local, so it is
-                // refused where it would be silently ignored rather than accepted and dropped.
-                // feature_type='cut' + is_cut=true is allowed: the extrude is already a removal, so the
-                // flag is redundant-but-agreeing, and a caller that sets it from a generic
-                // operation='cut' field must not fail for that.
+                // is_cut = "the swept / revolved / lofted profile REMOVES material". Honoured by
+                // revolve (FeatureRevolve2 IsCut), sweep (InsertCutSwept5), and loft (InsertCutBlend);
+                // refused on boss where it would contradict adding material.
                 bool isCut = p?.Value<bool?>("is_cut") ?? false;
-                if (isCut && (featureType == "boss" || featureType == "loft"))
+                if (isCut && featureType == "boss")
                     return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
                         "INVALID_PARAMETER",
-                        $"is_cut=true contradicts feature_type='{featureType}': a boss adds material, and " +
-                        "there is no loft-cut variant in this API surface (InsertLoft2 has no cut form here). " +
-                        "Use feature_type='cut' for a cut extrude, is_cut=true with feature_type='sweep' for a " +
-                        "swept cut, or is_cut=false. Nothing was changed.");
+                        "is_cut=true contradicts feature_type='boss': a boss adds material. " +
+                        "Use feature_type='cut' for a cut extrude, is_cut=true with feature_type='revolve'|'sweep'|'loft', " +
+                        "or is_cut=false. Nothing was changed.");
 
                 // depth (> 0) is required ONLY for a BLIND boss/cut. A through-all (through=true) ignores
                 // depth, and revolve/sweep/loft don't use it — so don't demand it there (KNOWN-LIMITATIONS #13).
@@ -124,12 +119,12 @@ namespace SolidworksExecution.Services
                 var featureMgr = modelDoc.FeatureManager;
                 IFeature feature;
 
-                // A SWEPT CUT has to be verified against the before-state (the boss sweep never needed
-                // it, since InsertProtrusionSwept4's non-null return was the whole claim). Holders are
-                // declared here so the verification after the call can read them; only the cut branch
-                // of the sweep fills them, so a boss sweep pays nothing for the extra reads.
+                // SWEPT CUT & LOFT CUT have to be verified against the before-state (boss paths
+                // never needed it). Holders are filled only by the cut branches so boss pays nothing.
                 double? sweepCutVolumeBefore = null;
                 int sweepCutFacesBefore = 0, sweepCutEdgesBefore = 0, sweepCutVertsBefore = 0;
+                double? loftCutVolumeBefore = null;
+                int loftCutFacesBefore = 0, loftCutEdgesBefore = 0, loftCutVertsBefore = 0;
 
                 if (featureType == "revolve")
                 {
@@ -346,6 +341,10 @@ namespace SolidworksExecution.Services
 
                     double? startTanLenOpt = p?.Value<double?>("start_tangent_length");
                     double? endTanLenOpt = p?.Value<double?>("end_tangent_length");
+                    if (isCut && (startTanLenOpt.HasValue || endTanLenOpt.HasValue))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER",
+                            "start_tangent_length and end_tangent_length are not supported by InsertCutBlend (loft cut). Omit them for loft cuts.");
                     if (startTanLenOpt.HasValue && (double.IsNaN(startTanLenOpt.Value) || double.IsInfinity(startTanLenOpt.Value) || startTanLenOpt.Value <= 0.0 || startTanLenOpt.Value > 10.0))
                         return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
                             "INVALID_PARAMETER", "start_tangent_length must be a finite number in (0, 10].");
@@ -356,9 +355,15 @@ namespace SolidworksExecution.Services
                     double startTanLen = startMatch == 0 ? 0.0 : (startTanLenOpt ?? 1.0);
                     double endTanLen = endMatch == 0 ? 0.0 : (endTanLenOpt ?? 1.0);
 
+                    string rawGuideInfParam = p?.Value<string>("guide_influence");
+                    if (isCut && !string.IsNullOrWhiteSpace(rawGuideInfParam))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER",
+                            "guide_influence is not exposed on InsertCutBlend (loft cut). Omit guide_influence for loft cuts.");
+
                     // Optional guide curve influence (swGuideCurveInfluence_e: 0=next_guide, 1=next_sharp, 2=next_edge, 3=global).
                     // Default 'global' when guides are supplied so symmetric closed profiles blend into one seamless face.
-                    string guideInfRaw = (p?.Value<string>("guide_influence") ?? (guideNames.Count > 0 ? "global" : "next_guide")).Trim().ToLowerInvariant();
+                    string guideInfRaw = (rawGuideInfParam ?? (guideNames.Count > 0 ? "global" : "next_guide")).Trim().ToLowerInvariant();
                     int guideInfluence;
                     switch (guideInfRaw)
                     {
@@ -377,9 +382,9 @@ namespace SolidworksExecution.Services
                         modelDoc.SketchManager.InsertSketch(true);
                     }
 
-                    // SolidWorks InsertProtrusionBlend2 selection marks:
+                    // SolidWorks InsertProtrusionBlend2 / InsertCutBlend selection marks:
                     // profiles use Mark=1 when guide curves are present (Mark=0 kept for legacy guide-less calls),
-                    // guide curves use Mark=2.
+                    // guide curves use Mark=2 and may be 2D sketches OR 3D reference curves (projected_curve / helix).
                     int profileMark = guideNames.Count > 0 ? 1 : 0;
                     modelDoc.ClearSelection2(true);
                     for (int i = 0; i < profileNames.Count; i++)
@@ -393,27 +398,50 @@ namespace SolidworksExecution.Services
                     for (int i = 0; i < guideNames.Count; i++)
                     {
                         string gName = guideNames[i];
-                        bool sel = modelDoc.Extension.SelectByID2(gName, "SKETCH", 0, 0, 0, true, 2, null, 0);
+                        bool sel = SelectCurveOrSketch(modelDoc, gName, true, 2);
                         if (!sel)
                             return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
-                                "SKETCH_NOT_FOUND", $"Guide curve sketch '{gName}' not found.");
+                                "SKETCH_NOT_FOUND", $"Guide curve sketch/reference curve '{gName}' not found.");
                     }
 
-                    feature = featureMgr.InsertProtrusionBlend2(
-                        false, false, false, 0.1,
-                        startMatch, endMatch,
-                        startTanLen, endTanLen, false, false,
-                        false, 0.0, 0.0, 0,
-                        true, true, true, guideInfluence) as IFeature;
+                    if (isCut)
+                    {
+                        loftCutVolumeBefore = RawVolume(modelDoc);
+                        TopologyCounts(modelDoc, out loftCutFacesBefore, out loftCutEdgesBefore, out loftCutVertsBefore);
 
-                    ExecLog.Write($"loft: profiles=[{string.Join(",", profileNames)}] guides=[{string.Join(",", guideNames)}] startTan={startTanRaw}({startTanLen}) endTan={endTanRaw}({endTanLen}) influence={guideInfRaw} -> feature={(feature != null)}");
+                        feature = featureMgr.InsertCutBlend(
+                            false, false, false, 0.1,
+                            startMatch, endMatch,
+                            false, 0.0, 0.0, 0,
+                            true, true) as IFeature;
 
-                    if (feature == null && guideNames.Count > 0)
-                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
-                            "EXTRUSION_FAILED",
-                            $"Loft with guide curves failed (profiles=[{string.Join(", ", profileNames)}], guides=[{string.Join(", ", guideNames)}]). " +
-                            "Verify each guide curve is its own open sketch whose curve intersects/coincides with EVERY profile contour, " +
-                            "and try guide_influence='global' or start_tangency/end_tangency='none' if over-constrained.");
+                        ExecLog.Write($"loft cut: profiles=[{string.Join(",", profileNames)}] guides=[{string.Join(",", guideNames)}] startTan={startTanRaw} endTan={endTanRaw} -> feature={(feature != null)}");
+
+                        if (feature == null)
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "LOFT_CUT_FAILED",
+                                $"InsertCutBlend returned null (profiles=[{string.Join(", ", profileNames)}], guides=[{string.Join(", ", guideNames)}]). " +
+                                "Verify a solid body exists, the lofted cut volume intersects existing material, every profile is closed, " +
+                                "and every guide curve intersects every profile contour.");
+                    }
+                    else
+                    {
+                        feature = featureMgr.InsertProtrusionBlend2(
+                            false, false, false, 0.1,
+                            startMatch, endMatch,
+                            startTanLen, endTanLen, false, false,
+                            false, 0.0, 0.0, 0,
+                            true, true, true, guideInfluence) as IFeature;
+
+                        ExecLog.Write($"loft: profiles=[{string.Join(",", profileNames)}] guides=[{string.Join(",", guideNames)}] startTan={startTanRaw}({startTanLen}) endTan={endTanRaw}({endTanLen}) influence={guideInfRaw} -> feature={(feature != null)}");
+
+                        if (feature == null && guideNames.Count > 0)
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "EXTRUSION_FAILED",
+                                $"Loft with guide curves failed (profiles=[{string.Join(", ", profileNames)}], guides=[{string.Join(", ", guideNames)}]). " +
+                                "Verify each guide curve is its own open sketch or 3D reference curve intersecting EVERY profile contour, " +
+                                "and try guide_influence='global' or start_tangency/end_tangency='none' if over-constrained.");
+                    }
                 }
                 else if (featureType == "cut")
                 {
@@ -587,6 +615,66 @@ namespace SolidworksExecution.Services
                     ExecLog.Write($"sweep cut: '{cutName}' ({cutType}) dV={dVol:E3} faces {sweepCutFacesBefore}->{facesAfter}");
                 }
 
+                JObject loftCutReport = null;
+                if (featureType == "loft" && isCut)
+                {
+                    try { modelDoc.EditRebuild3(); } catch { }
+
+                    string cutName = null;
+                    try { cutName = feature.Name; } catch { }
+                    var treeNames = new List<string>();
+                    var inTree = string.IsNullOrEmpty(cutName) ? null : FindFeatureByName(modelDoc, cutName, treeNames);
+                    if (inTree == null)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "LOFT_CUT_NOT_PERSISTED",
+                            $"InsertCutBlend returned a Feature{(string.IsNullOrEmpty(cutName) ? "" : " named '" + cutName + "'")} " +
+                            $"but after the rebuild it is not in the feature tree (walked {treeNames.Count} entries), " +
+                            "so the loft cut is not verified and is not reported as done.");
+
+                    string cutType = null;
+                    try { cutType = inTree.GetTypeName2(); } catch { }
+
+                    if (loftCutVolumeBefore == null)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "LOFT_CUT_VOLUME_UNREADABLE",
+                            $"'{cutName}' is in the tree, but the body volume could not be read BEFORE the call, " +
+                            "so material removal cannot be confirmed.");
+
+                    double? volAfter = RawVolume(modelDoc);
+                    if (volAfter == null)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "LOFT_CUT_VOLUME_UNREADABLE",
+                            $"'{cutName}' is in the tree, but the body volume could not be read after the rebuild, " +
+                            "so material removal cannot be confirmed.");
+
+                    double dVol = volAfter.Value - loftCutVolumeBefore.Value;
+                    if (dVol >= -1e-15)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "LOFT_CUT_VOLUME_NOT_REDUCED",
+                            $"The loft cut '{cutName}' is in the tree but the body volume did not decrease: " +
+                            $"{loftCutVolumeBefore.Value:E6} m3 -> {volAfter.Value:E6} m3 (dV = {dVol:E6}). " +
+                            "Verify the lofted cut profiles intersect existing solid material.");
+
+                    TopologyCounts(modelDoc, out int facesAfter, out int edgesAfter, out int vertsAfter);
+                    loftCutReport = new JObject
+                    {
+                        ["loft_cut"] = cutName,
+                        ["loft_cut_type"] = cutType ?? "",
+                        ["is_cut"] = true,
+                        ["volume_before"] = loftCutVolumeBefore.Value,
+                        ["volume_after"] = volAfter.Value,
+                        ["volume_delta"] = dVol,
+                        ["volume_direction"] = "decrease",
+                        ["faces_before"] = loftCutFacesBefore,
+                        ["edges_before"] = loftCutEdgesBefore,
+                        ["vertices_before"] = loftCutVertsBefore,
+                        ["faces"] = facesAfter,
+                        ["edges"] = edgesAfter,
+                        ["vertices"] = vertsAfter
+                    };
+                    ExecLog.Write($"loft cut: '{cutName}' ({cutType}) dV={dVol:E3} faces {loftCutFacesBefore}->{facesAfter}");
+                }
+
                 var geom = BuildBodySummary(modelDoc);
                 if (directionFlipped)
                 {
@@ -597,6 +685,11 @@ namespace SolidworksExecution.Services
                 {
                     if (geom == null) geom = new JObject();
                     foreach (JProperty pr in sweepCutReport.Properties()) geom[pr.Name] = pr.Value;
+                }
+                if (loftCutReport != null)
+                {
+                    if (geom == null) geom = new JObject();
+                    foreach (JProperty pr in loftCutReport.Properties()) geom[pr.Name] = pr.Value;
                 }
 
                 var response = new ExecutionResponse
@@ -634,20 +727,273 @@ namespace SolidworksExecution.Services
             }
         }
 
-        // Select a sweep path (mark 4): works for 2D/3D sketches AND reference curves (Helix/Spiral),
+        // Select a 2D/3D sketch or reference curve (Helix, Projected Curve) with a given selection mark,
         // independent of SolidWorks UI localization.
-        private bool SelectSweepPath(IModelDoc2 modelDoc, string pathName, bool append)
+        private bool SelectCurveOrSketch(IModelDoc2 modelDoc, string curveName, bool append, int mark)
         {
-            if (string.IsNullOrEmpty(pathName)) return false;
-            if (modelDoc.Extension.SelectByID2(pathName, "SKETCH", 0, 0, 0, append, 4, null, 0))
+            if (string.IsNullOrEmpty(curveName)) return false;
+            if (modelDoc.Extension.SelectByID2(curveName, "SKETCH", 0, 0, 0, append, mark, null, 0))
                 return true;
-            if (modelDoc.Extension.SelectByID2(pathName, "REFERENCECURVES", 0, 0, 0, append, 4, null, 0))
+            if (modelDoc.Extension.SelectByID2(curveName, "REFERENCECURVES", 0, 0, 0, append, mark, null, 0))
                 return true;
             var allNames = new List<string>();
-            var feat = FindFeatureByName(modelDoc, pathName, allNames);
-            if (feat != null && feat.Select2(append, 4))
+            var feat = FindFeatureByName(modelDoc, curveName, allNames);
+            if (feat != null && feat.Select2(append, mark))
                 return true;
             return false;
+        }
+
+        // Select a sweep path (mark 4): works for 2D/3D sketches AND reference curves (Helix/ProjectedCurve).
+        private bool SelectSweepPath(IModelDoc2 modelDoc, string pathName, bool append)
+        {
+            return SelectCurveOrSketch(modelDoc, pathName, append, 4);
+        }
+
+        // -----------------------------------------------------------------------
+        // create_projected_curve — 3D reference curve by projecting two 2D sketches
+        //                          onto each other (sketch_on_sketch) or a 2D sketch
+        //                          onto one or more faces (sketch_on_face) via
+        //                          IModelDoc2.IInsertProjectedSketch2(int Reverse).
+        // -----------------------------------------------------------------------
+        public ExecutionResponse CreateProjectedCurve(ToolRequest request)
+        {
+            if (_guard.IsDuplicate(request.OperationId))
+                return _guard.GetDuplicate(request.OperationId);
+
+            if (!_guard.IsStateVersionValid(request.StateVersion))
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "INVALID_STATE_VERSION", "Incoming state_version does not match current state.");
+
+            if (!EnsureConnected())
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "COM_ATTACH_FAILED", "SolidWorks process not found or COM not registered.");
+
+            try
+            {
+                var p = request.Params as JObject;
+                var modelDoc = _solidWorks.IActiveDoc2 as IModelDoc2;
+                if (modelDoc == null)
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "NO_ACTIVE_DOCUMENT", "No active document found in SolidWorks.");
+
+                string mode = (p?.Value<string>("mode") ?? "sketch_on_sketch").Trim().ToLowerInvariant();
+                if (mode != "sketch_on_sketch" && mode != "sketch_on_face")
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "INVALID_PARAMETER", $"mode '{mode}' unsupported. Expected 'sketch_on_sketch' or 'sketch_on_face'.");
+
+                bool reverse = p?.Value<bool?>("reverse") ?? false;
+
+                var sketchNames = new List<string>();
+                string singleSketch = null;
+                var faceIndices = new List<int>();
+
+                if (mode == "sketch_on_sketch")
+                {
+                    JToken skTok = p?["sketches"];
+                    JArray skArr = skTok as JArray;
+                    if (skArr == null && skTok != null && skTok.Type == JTokenType.String)
+                    {
+                        try { skArr = JArray.Parse(skTok.Value<string>()); }
+                        catch
+                        {
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", "sketches must be a JSON array of 2 distinct sketch names.");
+                        }
+                    }
+                    if (skArr == null || skArr.Count != 2)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "sketch_on_sketch projected_curve requires 'sketches' with exactly 2 sketch names.");
+
+                    for (int i = 0; i < 2; i++)
+                    {
+                        string s = skArr[i]?.Value<string>();
+                        if (string.IsNullOrWhiteSpace(s))
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", $"sketches[{i}] must be a non-empty sketch name string.");
+                        sketchNames.Add(s.Trim());
+                    }
+                    if (string.Equals(sketchNames[0], sketchNames[1], StringComparison.Ordinal))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "INVALID_PARAMETER", "sketches[0] and sketches[1] must be two distinct sketch names.");
+                }
+                else
+                {
+                    singleSketch = (p?.Value<string>("sketch") ?? "").Trim();
+                    if (string.IsNullOrEmpty(singleSketch))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "sketch_on_face projected_curve requires 'sketch' name.");
+
+                    JToken fiTok = p?["face_indices"];
+                    JArray fiArr = fiTok as JArray;
+                    if (fiArr == null && fiTok != null && fiTok.Type == JTokenType.String)
+                    {
+                        try { fiArr = JArray.Parse(fiTok.Value<string>()); }
+                        catch
+                        {
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", "face_indices must be a JSON array of non-negative face indices.");
+                        }
+                    }
+                    if (fiArr == null || fiArr.Count < 1)
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "MISSING_PARAMETER", "sketch_on_face projected_curve requires 'face_indices' with >= 1 face index.");
+                    for (int i = 0; i < fiArr.Count; i++)
+                    {
+                        int fi = fiArr[i]?.Value<int>() ?? -1;
+                        if (fi < 0)
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "INVALID_PARAMETER", $"face_indices[{i}] must be a non-negative integer.");
+                        faceIndices.Add(fi);
+                    }
+                }
+
+                if (modelDoc.SketchManager.ActiveSketch != null)
+                {
+                    AutoConstrainActiveSketch(modelDoc);
+                    modelDoc.SketchManager.InsertSketch(true);
+                }
+
+                // Snapshot feature names before creation to locate the new curve even if COM returns null/void.
+                var beforeNames = new HashSet<string>(StringComparer.Ordinal);
+                {
+                    var cur = modelDoc.FirstFeature() as IFeature;
+                    while (cur != null)
+                    {
+                        try { beforeNames.Add(cur.Name); } catch { }
+                        cur = cur.GetNextFeature() as IFeature;
+                    }
+                }
+
+                IFeature projFeature = null;
+                if (mode == "sketch_on_sketch")
+                {
+                    // Try Mark=4 first (SolidWorks API recommendation for Sketch-on-Sketch projection),
+                    // then fall back to Mark=0 if the first attempt creates no feature.
+                    int[] marks = new[] { 4, 0 };
+                    foreach (int mk in marks)
+                    {
+                        modelDoc.ClearSelection2(true);
+                        if (!SelectCurveOrSketch(modelDoc, sketchNames[0], false, mk))
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "SKETCH_NOT_FOUND", $"Sketch '{sketchNames[0]}' could not be selected.");
+                        if (!SelectCurveOrSketch(modelDoc, sketchNames[1], true, mk))
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "SKETCH_NOT_FOUND", $"Sketch '{sketchNames[1]}' could not be selected.");
+
+                        projFeature = modelDoc.IInsertProjectedSketch2(reverse ? 1 : 0);
+                        if (projFeature == null)
+                        {
+                            var cur = modelDoc.FirstFeature() as IFeature;
+                            while (cur != null)
+                            {
+                                string fn = null;
+                                try { fn = cur.Name; } catch { }
+                                if (!string.IsNullOrEmpty(fn) && !beforeNames.Contains(fn))
+                                {
+                                    projFeature = cur;
+                                    break;
+                                }
+                                cur = cur.GetNextFeature() as IFeature;
+                            }
+                        }
+                        if (projFeature != null)
+                        {
+                            ExecLog.Write($"projected_curve (sketch_on_sketch, mark={mk}): [{sketchNames[0]}, {sketchNames[1]}] -> '{projFeature.Name}'");
+                            break;
+                        }
+                    }
+                }
+                else
+                {
+                    // Sketch-on-face: sketch uses Mark=4, target faces use Mark=1.
+                    modelDoc.ClearSelection2(true);
+                    if (!SelectCurveOrSketch(modelDoc, singleSketch, false, 4))
+                        return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                            "SKETCH_NOT_FOUND", $"Sketch '{singleSketch}' could not be selected.");
+                    for (int i = 0; i < faceIndices.Count; i++)
+                    {
+                        if (!SelectFaceByIndexAppend(modelDoc, faceIndices[i], 1))
+                            return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                                "FACE_NOT_FOUND", $"Face index {faceIndices[i]} could not be selected for sketch_on_face projected_curve.");
+                    }
+                    projFeature = modelDoc.IInsertProjectedSketch2(reverse ? 1 : 0);
+                    if (projFeature == null)
+                    {
+                        var cur = modelDoc.FirstFeature() as IFeature;
+                        while (cur != null)
+                        {
+                            string fn = null;
+                            try { fn = cur.Name; } catch { }
+                            if (!string.IsNullOrEmpty(fn) && !beforeNames.Contains(fn))
+                            {
+                                projFeature = cur;
+                                break;
+                            }
+                            cur = cur.GetNextFeature() as IFeature;
+                        }
+                    }
+                    if (projFeature != null)
+                        ExecLog.Write($"projected_curve (sketch_on_face): sketch='{singleSketch}' faces=[{string.Join(",", faceIndices)}] -> '{projFeature.Name}'");
+                }
+
+                if (projFeature == null)
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "PROJECTED_CURVE_FAILED",
+                        mode == "sketch_on_sketch"
+                            ? $"IInsertProjectedSketch2 returned null for sketches [{sketchNames[0]}, {sketchNames[1]}]. Verify the two sketches lie on non-parallel planes, each has a valid single open/closed contour, and their projections overlap along the plane intersection axis."
+                            : $"IInsertProjectedSketch2 returned null for sketch '{singleSketch}' onto faces [{string.Join(", ", faceIndices)}]. Verify the sketch projects onto the selected face(s) or try reverse={!reverse}.");
+
+                try { modelDoc.EditRebuild3(); } catch { }
+
+                string projName = null;
+                string projType = null;
+                try { projName = projFeature.Name; } catch { }
+                try { projType = projFeature.GetTypeName2(); } catch { }
+
+                var treeNames = new List<string>();
+                if (string.IsNullOrEmpty(projName) || FindFeatureByName(modelDoc, projName, treeNames) == null)
+                    return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                        "PROJECTED_CURVE_NOT_PERSISTED",
+                        $"Projected curve '{projName ?? "<unnamed>"}' did not persist in the feature tree after rebuild.");
+
+                var geom = BuildBodySummary(modelDoc) ?? new JObject();
+                geom["projected_curve"] = projName;
+                geom["projected_curve_type"] = projType ?? "";
+                geom["mode"] = mode;
+                geom["reverse"] = reverse;
+
+                var response = new ExecutionResponse
+                {
+                    OperationId = request.OperationId,
+                    Status = "COMPLETED",
+                    Verified = true,
+                    StateVersion = _guard.GetCurrentStateVersion() + 1,
+                    CadState = new CadState
+                    {
+                        StateVersion = _guard.GetCurrentStateVersion() + 1,
+                        ActiveDocument = modelDoc.GetTitle(),
+                        DocumentType = "PART",
+                        ActiveSketch = null,
+                        Features = new List<string> { projName },
+                        Dimensions = new List<string>()
+                    },
+                    ResultGeometry = geom,
+                    Error = null
+                };
+
+                _guard.RegisterCompleted(request.OperationId, response);
+                return response;
+            }
+            catch (COMException ex)
+            {
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "COM_ERROR", ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return BuildFailed(request.OperationId, _guard.GetCurrentStateVersion(),
+                    "UNEXPECTED_ERROR", ex.Message);
+            }
         }
 
         // -----------------------------------------------------------------------

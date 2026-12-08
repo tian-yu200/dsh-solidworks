@@ -12,6 +12,12 @@ from pathlib import Path
 
 from backend import ExecutionLayerError, backend
 from diagnostic_attribution import build_diagnostic_attribution, extract_planned_by_model
+from execution_lease import ExecutionLease
+from feature_equivalence import (
+    build_prefix_salvage,
+    extract_graph_feature_snapshot,
+    reconcile_planned_vs_built,
+)
 from job_store import job_store
 from models import (
     cad_state,
@@ -165,6 +171,10 @@ def check_view_review(raw):
 class CadOrchestrator:
     def __init__(self):
         self._write_lock = threading.RLock()
+
+    @staticmethod
+    def _build_lease_path():
+        return Path(job_store.root) / ".solidworks-build.lease.json"
 
     @staticmethod
     def _target(state):
@@ -427,6 +437,9 @@ class CadOrchestrator:
             planned[kind] = max(planned.get(kind, 0), count)
             ids = [n.get("id") for n in graph.get("nodes") or [] if n.get("type") == kind]
             job.setdefault("planned_feature_ids", {})[kind] = ids
+        job.setdefault("planned_feature_snapshots", []).append(
+            extract_graph_feature_snapshot(graph)
+        )
 
     @staticmethod
     def _record_built_features(job, compiler, graph, *, fresh_document=False):
@@ -435,14 +448,19 @@ class CadOrchestrator:
         built = job.setdefault("built_feature_types", {})
         type_by_id = {n.get("id"): n.get("type") for n in (graph or {}).get("nodes") or []}
         node_by_id = {n.get("id"): n for n in (graph or {}).get("nodes") or []}
+        completed_ids = []
         for node in (compiler or {}).get("node_log") or []:
             kind = node.get("type") or type_by_id.get(node.get("id"))
+            if node.get("status") == "COMPLETED" and node.get("id"):
+                completed_ids.append(node.get("id"))
             if node.get("status") == "COMPLETED" and isinstance(kind, str) and kind != "sketch"                     and node.get("id") in type_by_id:
                 built[kind] = built.get(kind, 0) + 1
             if node.get("status") == "COMPLETED" and kind == "sketch":
                 rounded = _sketch_fillets(node_by_id.get(node.get("id")) or {})
                 if rounded:
                     built["fillet"] = built.get("fillet", 0) + rounded
+        job["last_built_graph"] = graph
+        job["last_built_completed_ids"] = completed_ids
 
     @staticmethod
     def _plan_check(graph, verification):
@@ -625,15 +643,39 @@ class CadOrchestrator:
         warnings.extend(job.get("loft_slice_warnings") or [])
         planned = job.get("planned_feature_types") or {}
         built = job.get("built_feature_types") or {}
-        missing = {kind: count - built.get(kind, 0) for kind, count in planned.items()
-                   if count > built.get(kind, 0)}
+        reconciled = reconcile_planned_vs_built(
+            planned,
+            built,
+            built_graph=job.get("last_built_graph"),
+            planned_feature_ids=job.get("planned_feature_ids"),
+            completed_node_ids=job.get("last_built_completed_ids"),
+            planned_snapshots=job.get("planned_feature_snapshots"),
+        )
+        missing = reconciled["missing"]
         if missing:
             warnings.append({
                 "code": "PLANNED_FEATURES_MISSING",
                 "missing": missing,
-                "planned_ids": {k: (job.get("planned_feature_ids") or {}).get(k) for k in missing},
+                "planned_ids": reconciled["planned_ids"],
                 "message": "计划里的特征没有全部建成：%s。补建它们，或在最终回复里如实说明缺少哪些特征及原因。"
                            % "、".join("%s×%d" % item for item in sorted(missing.items())),
+            })
+        critic = job.get("visual_critic_result")
+        if isinstance(critic, dict) and critic.get("status") == "FAIL":
+            enforce_block = str(os.environ.get("DSH_SW_CRITIC_ENFORCE_BLOCK") or "").strip().lower() in (
+                "1", "true", "yes", "on"
+            )
+            warnings.append({
+                "code": "VISUAL_CRITIC_FAILED",
+                "advisory": not enforce_block,
+                "model": critic.get("model"),
+                "critical_count": critic.get("critical_count", 0),
+                "findings": critic.get("findings") or [],
+                "message": (
+                    "独立视觉复检发现与图纸存在结构差异：%s。请按发现修正特征图并重建，再交付。"
+                    if enforce_block
+                    else "独立视觉复检（参考提示，默认不阻断核验）报告差异：%s。请结合尺寸账本与视图人工复核。"
+                ) % (critic.get("summary") or "详见 visual_critic findings"),
             })
         if (job.get("document_origin") == ORIGIN_CREATED and isinstance(state, dict)
                 and state.get("activeDocument") and not state.get("activeDocumentPath")):
@@ -650,7 +692,10 @@ class CadOrchestrator:
         features used to come out `verified` (review 2026-11-12 F-01). Without a measured
         dimension ledger only the envelope and volume were compared, so a built feature graph
         also needs one measured ledger dimension (review 2026-11-13)."""
-        gaps = sorted({w["code"] for w in warnings if isinstance(w, dict) and w.get("code")})
+        gaps = sorted({
+            w["code"] for w in warnings
+            if isinstance(w, dict) and w.get("code") and not w.get("advisory")
+        })
         built_graph = any(step.get("kind") == "feature_graph" for step in job.get("completed_steps") or [])
         if built_graph and not job.get("dimension_ledger_measured"):
             gaps.append("LEDGER_ABSENT")
@@ -1361,8 +1406,26 @@ class CadOrchestrator:
         rendered = json.loads(features[0]).get("views") or []
         for item in rendered:
             item["shows"] = VIEW_GUIDE.get(item.get("view"), "")
-        return {"target_document": self._target(state), "drawing_path": job.get("drawing_path"),
-                "views": rendered}
+        return {
+            "target_document": self._target(state),
+            "drawing_path": job.get("drawing_path"),
+            "views": rendered,
+            "intent": job.get("intent") or "",
+            "expect_bbox_mm": ((job.get("last_built_graph") or {}).get("expect") or {}).get("bbox_mm"),
+            "graph": job.get("last_built_graph"),
+        }
+
+    def record_visual_critic(self, job_id, job_token, critic_result):
+        """Persist an external independent visual critic verdict on the active job."""
+        if not isinstance(critic_result, dict):
+            return
+        status = critic_result.get("status")
+        if status not in ("PASS", "FAIL", "UNCERTAIN"):
+            return
+        with self._write_lock:
+            job = self._load_job(job_id, job_token)
+            job["visual_critic_result"] = critic_result
+            job_store.save(job)
 
     def begin_job(self, intent, target_document="", as_assembly=False, drawing_path="",
                   recovery_archive_reason=""):
@@ -2122,6 +2185,14 @@ class CadOrchestrator:
                 attempts[-1]["validation_failures"] = attempts[-1].get("validation_failures", 0) + 1
 
     def _execute_feature_graph(self, job, payload, risk, confirmed=False):
+        with ExecutionLease(
+            lease_path=self._build_lease_path(),
+            job_id=job["job_id"],
+            owner="orchestrator.feature_graph",
+        ):
+            return self._execute_feature_graph_leased(job, payload, risk, confirmed=confirmed)
+
+    def _execute_feature_graph_leased(self, job, payload, risk, confirmed=False):
         payload, risk, baseline, pending = self._authorize_recovery_execution(
             job, "feature_graph", payload, risk,
             self._feature_graph_summary(job, payload["graph"], payload["fresh_document"]), confirmed)
@@ -2421,6 +2492,16 @@ class CadOrchestrator:
                 "code": "FEATURE_GRAPH_FAILED",
                 "message": "Compiler failed.",
             }
+            salvage = build_prefix_salvage(payload["graph"], compiler)
+            if salvage is not None:
+                verification["prefix_salvage"] = salvage
+                exec_error = dict(exec_error)
+                exec_error["prefix_salvage"] = {
+                    "completed_prefix_ids": salvage["completed_prefix_ids"],
+                    "failed_node_id": salvage["failed_node_id"],
+                    "preserved_prefix_ratio": salvage["preserved_prefix_ratio"],
+                    "repair_guidance": salvage["repair_guidance"],
+                }
             verification["diagnostic_attribution"] = build_diagnostic_attribution(
                 graph=payload["graph"],
                 verification=verification,
@@ -2598,6 +2679,7 @@ class CadOrchestrator:
         loft_slice_warnings = self._loft_slice_warnings(payload["graph"])
         job["loft_slice_warnings"] = loft_slice_warnings
         job["dimension_ledger_warnings"] = ledger_warnings
+        job.pop("visual_critic_result", None)
         job["last_graph_plan_summary"] = extract_planned_by_model(payload["graph"])
         job["last_compiler_warnings"] = list(compiler.get("warnings") or [])
         ledger = payload["graph"].get("dimension_ledger")

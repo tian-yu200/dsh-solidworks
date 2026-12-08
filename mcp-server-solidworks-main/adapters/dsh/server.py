@@ -141,6 +141,12 @@ def _view_images(result):
     from PIL import Image
 
     from drawing_comparison import REQUIRED_VIEWS, create_comparison_sheet
+    import visual_critic
+
+    graph_ctx = result.get("graph")
+    intent_ctx = result.get("intent") or ""
+    expect_bbox_ctx = result.get("expect_bbox_mm")
+    section_paths = result.get("section_paths")
 
     view_paths = {item.get("view"): item.get("path") for item in result["views"]
                   if item.get("path")}
@@ -148,10 +154,50 @@ def _view_images(result):
     if set(view_paths) == set(REQUIRED_VIEWS) and all(Path(path).is_file() for path in view_paths.values()):
         try:
             sheet_path = create_comparison_sheet(
-                result.get("drawing_path"), view_paths, Path(view_paths["front"]).parent / "comparison.png"
+                result.get("drawing_path"),
+                view_paths,
+                Path(view_paths["front"]).parent / "comparison.png",
+                section_paths=section_paths,
             )
         except (OSError, ValueError):
             sheet_path = None
+
+    silhouette_report = None
+    adversarial_checklist = []
+    independent_critic = None
+    try:
+        silhouette_report = visual_critic.analyze_view_silhouettes(
+            view_paths,
+            expect_bbox_mm=expect_bbox_ctx,
+            intent_text=intent_ctx,
+            graph=graph_ctx,
+        )
+        adversarial_checklist = visual_critic.build_adversarial_view_checklist(
+            graph=graph_ctx,
+            silhouette_report=silhouette_report,
+            intent_text=intent_ctx,
+        )
+        if sheet_path is not None:
+            expect_summary = ""
+            if expect_bbox_ctx:
+                expect_summary = "Expected envelope (mm): %s" % expect_bbox_ctx
+            critic_out = visual_critic.run_independent_visual_critic(
+                sheet_path,
+                checklist=adversarial_checklist,
+                expect_summary=expect_summary,
+            )
+            if critic_out.get("status") != "SKIPPED":
+                independent_critic = critic_out
+    except Exception:  # noqa: BLE001 - visual critic diagnostics must never break view delivery
+        pass
+
+    critic_extras = {}
+    if adversarial_checklist:
+        critic_extras["adversarial_checklist"] = adversarial_checklist
+    if silhouette_report and silhouette_report.get("warnings"):
+        critic_extras["silhouette_warnings"] = silhouette_report["warnings"]
+    if independent_critic is not None:
+        critic_extras["independent_critic"] = independent_critic
 
     blocks = []
     if sheet_path is not None:
@@ -162,7 +208,8 @@ def _view_images(result):
         for item in result["views"]:
             item.pop("path", None)
         payload = {"status": "completed", "risk": "read", "target_document": result["target_document"],
-                   "views": result["views"], "comparison_image": 1, "compare": VIEW_COMPARE}
+                   "views": result["views"], "comparison_image": 1, "compare": VIEW_COMPARE,
+                   **critic_extras}
         return blocks, payload
 
     for item in result["views"]:
@@ -177,7 +224,7 @@ def _view_images(result):
         blocks.append(MCPImage(data=buf.getvalue(), format="png"))
         item["image"] = len(blocks)
     payload = {"status": "completed", "risk": "read", "target_document": result["target_document"],
-               "views": result["views"], "compare": VIEW_COMPARE}
+               "views": result["views"], "compare": VIEW_COMPARE, **critic_extras}
     return blocks, payload
 
 
@@ -210,6 +257,16 @@ def _with_views(job_id, job_token, func):
     payload["views"] = views["views"]
     if views.get("comparison_image"):
         payload["comparison_image"] = views["comparison_image"]
+    if views.get("adversarial_checklist"):
+        payload["adversarial_checklist"] = views["adversarial_checklist"]
+    if views.get("silhouette_warnings"):
+        payload["silhouette_warnings"] = views["silhouette_warnings"]
+    if views.get("independent_critic"):
+        payload["independent_critic"] = views["independent_critic"]
+        try:
+            orchestrator.record_visual_critic(job_id, job_token, views["independent_critic"])
+        except Exception:  # noqa: BLE001
+            pass
     payload["views_compare"] = VIEW_COMPARE
     return blocks, _compact(payload)
 
@@ -291,6 +348,11 @@ def inspect_state(
     if scope == "views":
         def views():
             blocks, payload = _view_images(orchestrator.render_views(job_id, job_token))
+            if payload.get("independent_critic"):
+                try:
+                    orchestrator.record_visual_critic(job_id, job_token, payload["independent_critic"])
+                except Exception:  # noqa: BLE001
+                    pass
             return blocks, _compact(payload)
         return _image_result(views)
     return _json_result(
@@ -530,20 +592,25 @@ def finish_job(job_id: str, job_token: str, keep_open: bool = False, view_review
 
 @mcp.tool(structured_output=False)
 def read_drawing_text(image_path: str, page: int = 1) -> str:
-    """Optional OCR aid after directly viewing the original drawing; not a required first step.
+    """Optional OCR / deterministic vector-text & DXF facts reader; view the original drawing first.
 
-    image_path accepts a local image or PDF path, or sha256:<64 hex> in the current DSH home.
-    page: 1-based page of a PDF (omit for an image). URLs are refused.
-    Malformed/missing attachment objects fail once; do not guess paths.
-    Returns candidate text, raw text, source-pixel boxes, grid cells, rotation and nullable
-    confidence. Check OCR candidates visually before using them as EXPLICIT evidence.
+    image_path accepts a local image, PDF, or DXF path, or sha256:<64 hex> in the current DSH home.
+    page: 1-based page of a PDF (omit for an image/DXF). URLs are refused.
+    For .dxf files, extracts deterministic CAD dimensions, texts and geometry facts directly.
+    For electronic PDFs, probes the PDF vector/text layer alongside OCR (and succeeds from the PDF
+    text layer even when Windows OCR is unavailable). For scanned/bitmap drawings, runs Windows OCR.
+    Returns candidate/vector text, raw text, source-pixel boxes, grid cells, rotation and confidence.
+    Check OCR candidates visually before using them as EXPLICIT evidence.
     Use EXPLICIT / DERIVED (formula + source facts) / USER / UNKNOWN. Only genuinely missing
     constraints become questions; combine every missing dimension, reading conclusion and
     compact plan approval in ONE ask_user_question round. User answers unblock building;
     do not ask again about the same matter unless those answers introduce a new contradiction.
     Tool failures are infrastructure failures, not missing dimensions.
     """
-    return _json_result(lambda: ocr.result_payload(image_path, page))
+    try:
+        return ocr.result_payload(image_path, page)
+    except Exception as exc:  # noqa: BLE001
+        return _compact(_error_payload(exc))
 
 
 @mcp.tool(structured_output=False)

@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Image as MCPImage
 
 import pdf_source
 from settings import INTAKE_ROOT
-from image_source import resolve_image_path
+from image_source import is_dxf, resolve_image_path
 
 
 # DSH downsamples any image over its per-request budget, and that rescale is exactly what turns a
@@ -79,6 +79,12 @@ def _open_source(image_path, page=1):
     """
     _check_page(page)
     path = resolve_image_path(image_path, INTAKE_ROOT.parent.parent)
+    if is_dxf(path):
+        _fail(
+            "DXF_USE_READ_DRAWING_TEXT",
+            f"{path} is a CAD DXF vector file, not a raster image. Call read_drawing_text "
+            "instead for deterministic DXF geometry and dimension extraction in millimetres.",
+        )
     try:
         size_bytes = path.stat().st_size
     except OSError as exc:
@@ -262,6 +268,24 @@ def _output_name(source_sha, kind, region, zoom):
     return f"{source_sha[:16]}_{kind}_{safe}_z{zoom}.png"
 
 
+def _probe_pdf_summary(pdf_path):
+    """Compact vector/text-layer summary for PDF overview metadata; never fails an image read."""
+    try:
+        import pdf_vector_probe
+        probe = pdf_vector_probe.probe_pdf_text(str(pdf_path))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(probe, dict) or probe.get("status") != "ok":
+        return None
+    return {
+        "kind": probe.get("kind"),
+        "has_text_layer": bool(probe.get("has_text_layer")),
+        "pages_with_text": int(probe.get("pages_with_text") or 0),
+        "total_path_count": int(probe.get("total_path_count") or 0),
+        "is_scanned": bool(probe.get("is_scanned")),
+    }
+
+
 def _read_region_from_source(path, image, source_sha, region="", zoom=DEFAULT_ZOOM, pdf=None):
     """Read one region from an already opened source image.
 
@@ -291,15 +315,27 @@ def _read_region_from_source(path, image, source_sha, region="", zoom=DEFAULT_ZO
     directory.mkdir(parents=True, exist_ok=True)
     out_path = directory / _output_name(source_sha, kind, region, zoom)
     out_path.write_bytes(data)
+    vector_probe = _probe_pdf_summary(pdf["path"]) if (pdf and kind == "overview" and pdf.get("path")) else None
     if pdf and kind != "overview":
         # The page list rides on the overview only; a crop names its page and nothing more.
         pdf = {k: v for k, v in pdf.items() if k != "pages"}
+    read_next = (
+        "Use visible evidence; OCR/crops are optional. Separate EXPLICIT, DERIVED, "
+        "USER and UNKNOWN. Ask once for genuinely missing dimensions with the compact "
+        "plan; report tool failures as failures, not missing dimensions."
+    )
+    if vector_probe and vector_probe.get("has_text_layer"):
+        read_next = (
+            "Electronic PDF text layer detected: call read_drawing_text to extract exact "
+            "PDF text-layer dimensions deterministically. " + read_next
+        )
     meta = {
         "status": "completed",
         "risk": "read",
         "action": kind,
         "image_path": pdf["path"] if pdf else str(path),
         **({"pdf": pdf} if pdf else {}),
+        **({"vector_probe": vector_probe} if vector_probe is not None else {}),
         "source_pixels": [width, height],
         "source_sha256_16": source_sha[:16],
         "output_path": str(out_path),
@@ -312,9 +348,7 @@ def _read_region_from_source(path, image, source_sha, region="", zoom=DEFAULT_ZO
         "region": region_out,
         "grid": grid_geometry(width, height),
         "budget": {"max_pixels": MAX_OUTPUT_PIXELS, "max_bytes": MAX_OUTPUT_BYTES},
-        "read_next": "Use visible evidence; OCR/crops are optional. Separate EXPLICIT, DERIVED, "
-                     "USER and UNKNOWN. Ask once for genuinely missing dimensions with the compact "
-                     "plan; report tool failures as failures, not missing dimensions.",
+        "read_next": read_next,
     }
     return data, meta
 

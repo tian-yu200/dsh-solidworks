@@ -208,6 +208,7 @@ namespace SolidworksExecution.Controllers
                 case "add_edge_feature":       return _service.AddEdgeFeature(request);
                 case "create_rib":             return _service.CreateRib(request);
                 case "create_helix":           return _service.CreateHelix(request);
+                case "create_projected_curve": return _service.CreateProjectedCurve(request);
                 case "create_shell":           return _service.CreateShell(request);
                 case "add_cosmetic_thread":    return _service.AddCosmeticThread(request);
                 case "add_draft":              return _service.AddDraft(request);

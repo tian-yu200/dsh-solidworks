@@ -21,14 +21,15 @@ selectors, or enum values not present in the runtime schema.
 | Drawing construct | Feature Graph expression |
 | --- | --- |
 | Rectangular boss/pad | `box` node, or rectangle sketch + `extrude` boss |
-| Free-form prismatic body | `sketch` (line/arc/circle/ellipse/spline/rectangle primitives, exact coordinates; `slot` and `rounded_rect` as one-node convenience contours; `fillet` {radius} between two segments for an exact tangent corner arc) + `extrude` boss |
+| Free-form prismatic body | `sketch` (line/arc/circle/ellipse/spline/rectangle primitives; `arc` accepts center `(cx,cy,dir)`, radius `(radius,dir[,large_arc])`, or 3-point `(xm,ym)` — the compiler solves exact center coordinates deterministically; `slot` and `rounded_rect` as one-node convenience contours; `fillet` {radius} between two segments for an exact tangent corner arc) + `extrude` boss |
 | Stepped shaft, flange, revolved body | `revolve` of a half-section sketch; `axis` is the axis segment's 2D sketch coordinates, `angle` in radians |
 | Through hole | `hole` node (`ref` = face + position, `through_all` only) or circle sketch + `extrude` cut `through_all` |
 | Blind hole, pocket, slot | circle/`slot`/closed-contour sketch + `extrude` cut with `end: "blind"` and a depth |
 | Counterbore/countersink | no dedicated node — compose concentric cuts (e.g. large shallow blind cut + small through cut) |
 | Keyway, flat, milled pocket | sketch on face or datum offset + `extrude` cut |
-| Tapered/lofted or curved-arm body | `loft` through >= 2 closed profile sketches by id, with optional `guides` (earlier open 2D sketch ids, one curve per sketch intersecting every profile), `start_tangency`/`end_tangency`, and `guide_influence` |
-| Swept boss or cut (constant section or circular wire) | `sweep`: earlier `sketch` or `helix` path by id + EITHER immediately preceding profile `sketch` OR `circular_profile_diameter` (no profile sketch needed); `operation: "boss"` (default) or `"cut"` |
+| Tapered/lofted body or variable-section cavity | `loft` through >= 2 closed profile sketches by id (`operation: "boss"` default or `"cut"` for lofted cavities/channels), with optional `guides` (earlier open 2D sketch, `projected_curve`, or `helix` ids intersecting every profile), `start_tangency`/`end_tangency`, and (boss only) `start_tangent_length`/`end_tangent_length`/`guide_influence` |
+| 3D space curve (bent tube path, 3D loft guide, curve on face) | `projected_curve`: `mode: "sketch_on_sketch"` (default) intersects two non-parallel earlier 2D `sketches` (e.g. front + top orthogonal projections) into an exact 3D curve, or `mode: "sketch_on_face"` projects one `sketch` onto `faces` anchors; usable directly as `sweep.path` and `loft.guides` |
+| Swept boss or cut (constant section or circular wire) | `sweep`: earlier `sketch`, `helix`, or `projected_curve` path by id + EITHER immediately preceding profile `sketch` OR `circular_profile_diameter` (no profile sketch needed); `operation: "boss"` (default) or `"cut"` |
 | Constant / variable-pitch 3D helix, coil spring, helical groove | `helix` from an earlier single-circle `sketch` (`mode: "constant"` or `"variable"` with `regions` table, `defined_by: "pitch_and_revolution"|"height_and_revolution"|"height_and_pitch"|"spiral"`; right-hand = `clockwise: false, reverse: false`) + `sweep` referencing `path: "<helix_id>"` (`circular_profile_diameter` for springs/wires or profile sketch for physical thread grooves); for closed-and-ground springs keep dead-coil pitch slightly above wire diameter (`>= d + 0.02 mm`) to avoid self-intersection and trim both ends flat with `extrude` cuts |
 | Face draft / casting wall taper | `draft`: planar `neutral_face` anchor + >= 1 planar `faces` anchors, `angle` in radians `[1e-4, pi/2]`, optional `flip`, `propagate`, `volume_expect` |
 | Rib/web | `rib` from an open profile sketch, thickness, one- or two-sided |
@@ -47,12 +48,14 @@ plane containment.
 ## Grammar That Shapes Feature Order
 
 - `extrude`, `revolve`, `rib`, and sketch-profile `sweep` consume the immediately preceding
-  sketch node; place each profile sketch directly before its consumer. `helix` and circular-profile
-  `sweep` (`circular_profile_diameter`) reference their base circle / path node by id and do not
-  require an adjacent profile sketch.
-- `sweep`/`loft`/patterns reference earlier nodes by id; the compiler
+  sketch node; place each profile sketch directly before its consumer. `helix`, `projected_curve`,
+  and circular-profile `sweep` (`circular_profile_diameter`) reference their source sketch / path
+  nodes by id and do not require an adjacent profile sketch.
+- `sweep`/`loft`/`projected_curve`/patterns reference earlier nodes by id; the compiler
   substitutes their runtime feature names. Order nodes in feature-tree
-  dependency order.
+  dependency order. For `projected_curve` (`sketch_on_sketch`) and `loft` with `guides` on
+  canonical/explicit frames, the compiler verifies non-parallel projection overlap and 3D
+  guide-to-profile intersection at plan time and reports exact offset fixes before calling SolidWorks.
 - `fillet`/`chamfer` edge anchors reference PRE-feature geometry: after the
   feature exists its consumed edges are gone. Take `near` midpoints from the
   pre-feature state (or `analyze_model(feature_map)`) and write a semantic
@@ -86,7 +89,8 @@ evidence requires them. Do not emulate them with invented node types:
   face draft), `up_to_next`, sweep guide curves,
   second direction on a single `linear_pattern` (compose a grid as a
   pattern of a pattern), mirror about a non-canonical plane, boundary/surface
-  bodies, multi-body combine/subtract, 3D sketches (including 3D loft guides),
+  bodies, multi-body combine/subtract, freeform 3D sketches (use `projected_curve`
+  for orthogonal 3D space curves and 3D loft guides),
   equation-driven curves, embossed text.
 - Assembly graphs: in-context features, flexible subassemblies, component
   patterns, and configurations beyond the referenced one are outside the

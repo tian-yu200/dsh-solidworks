@@ -1,8 +1,12 @@
 # Drawing Intake — original image first
 
 Directly inspect the attached original drawing before calling aids. OCR and crop
-reads are OPTIONAL, chosen only for unreadable or conflicting evidence. Avoid
-serial round trips: independent regions can share one batch (1–12); a single
+reads are OPTIONAL, chosen only for unreadable or conflicting evidence. For
+`.dxf` CAD drawings, call `read_drawing_text` directly to extract deterministic
+vector dimensions, annotations and circle/arc facts (do not crop `.dxf` as an
+image). For electronic PDFs, `read_drawing_region` overview reports `vector_probe`
+and `read_drawing_text` extracts the PDF text layer deterministically alongside
+OCR. Avoid serial round trips: independent regions can share one batch (1–12); a single
 region is equally valid. There is no per-image crop quota, fixed round count or
 model-controlled reset. Keep file/pixel/decode/output, coordinate and zoom limits.
 

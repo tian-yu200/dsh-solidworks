@@ -16,13 +16,14 @@ import math
 
 from . import diagnosis
 from . import editability
+from . import geometry_solver
 from . import lowering
 from . import resolver
 from .errors import FeatureError
 from .ir_schema import validate, frame_error, canonical_sketch_frame
 from .resolver import (resolve_center_on_face, resolve_component_entity_by_anchor,
                        resolve_edges_by_anchor, resolve_face_by_anchor, resolve_face_on_plane,
-                       resolve_thread_edge, resolve_top_face)
+                       resolve_surface_face_by_anchor, resolve_thread_edge, resolve_top_face)
 
 # The one execution-layer failure that does NOT invalidate the geometry a graph just built.
 MATERIAL_NOT_FOUND = "MATERIAL_NOT_FOUND"
@@ -40,6 +41,7 @@ class CompileResult(object):
         self.final_state_version = None
         self.error = None                  # {code, message, [node_id, node_type, step]}
         self.warnings = []                 # non-fatal findings: the run still COMPLETED
+        self.dry_run_envelope = None       # optional pre-COM analytical envelope estimate (mm)
         self.feature_map = None
         self._include_feature_map = False
 
@@ -105,6 +107,12 @@ def _compile_and_run(port, graph, *, semantic_feature_names=False):
         result.status = "FAILED"
         result.error = {"code": "VALIDATION_FAILED", "message": "; ".join(errors)}
         return result
+
+    # 1b) Non-fatal pre-COM analytical dry-run (canonical envelope + floating-cut / disjoint-boss warnings).
+    dry_run = geometry_solver.check_graph_dry_run(graph)
+    result.dry_run_envelope = dry_run["envelope_mm"]
+    if dry_run["warnings"]:
+        result.warnings.extend(dry_run["warnings"])
 
     nodes = graph["nodes"]
     result.nodes_total = len(nodes)
@@ -598,6 +606,39 @@ def _plan_node(port, node, state_version, node_features, graph_thread_defaults=N
                     base_dia = float(pr["diameter"])
                 break
         return lowering.lower_helix(node, base_diameter=base_dia)
+    if ntype == "projected_curve":
+        nid = node.get("id")
+        mode = node.get("mode", "sketch_on_sketch")
+        if mode == "sketch_on_sketch":
+            names = []
+            for sid in node["sketches"]:
+                nm = node_features.get(sid)
+                if not nm:
+                    raise FeatureError(
+                        "projected_curve sketch '%s' has no recorded runtime sketch name "
+                        "(it must be an earlier sketch node)" % sid,
+                        code="NODE_FEATURE_UNAVAILABLE", node_id=nid)
+                names.append(nm)
+            return lowering.lower_projected_curve(node, sketch_names=names)
+        sk_id = node["sketch"]
+        sk_nm = node_features.get(sk_id)
+        if not sk_nm:
+            raise FeatureError(
+                "projected_curve sketch '%s' has no recorded runtime sketch name "
+                "(it must be an earlier sketch node)" % sk_id,
+                code="NODE_FEATURE_UNAVAILABLE", node_id=nid)
+        taken = {}
+        face_indices = []
+        for k, anchor in enumerate(node["faces"]):
+            idx, _info = resolve_surface_face_by_anchor(port, state_version, anchor["near"], node_id=nid)
+            if idx in taken:
+                raise FeatureError(
+                    "projected_curve face anchors %d and %d resolved to the SAME face #%d — duplicate anchor"
+                    % (taken[idx], k, idx),
+                    code="REFERENCE_AMBIGUOUS", node_id=nid)
+            taken[idx] = k
+            face_indices.append(idx)
+        return lowering.lower_projected_curve(node, sketch_names=[sk_nm], face_indices=face_indices)
     if ntype == "sweep":
         # The PROFILE is the active sketch (immediately preceding node); the PATH sketch's
         # runtime name flows via the node_feature sentinel (filled at execute time).
@@ -763,8 +804,8 @@ def _plan_node(port, node, state_version, node_features, graph_thread_defaults=N
         for gid in node.get("guides") or []:
             nm = node_features.get(gid)
             if not nm:
-                raise FeatureError("loft guide '%s' has no recorded runtime sketch name "
-                                   "(it must be an earlier sketch node)" % gid,
+                raise FeatureError("loft guide '%s' has no recorded runtime sketch/curve name "
+                                   "(it must be an earlier sketch, projected_curve, or helix node)" % gid,
                                    code="NODE_FEATURE_UNAVAILABLE", node_id=node.get("id"))
             guide_names.append(nm)
         return lowering.lower_loft(node, names, guide_names=guide_names or None)
@@ -916,6 +957,7 @@ _RENAMEABLE_FEATURE_TOOLS = frozenset({
     "add_edge_feature",
     "add_draft",
     "create_helix",
+    "create_projected_curve",
     "create_rib",
     "create_shell",
     "create_pattern",

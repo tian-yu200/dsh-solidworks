@@ -473,7 +473,8 @@ def test_swept_cut_reuses_the_boss_selection():
     seg = call[at:call.index("InsertCutSwept5(")]
     assert 'SelectByID2(activeProfileSketchName, "SKETCH", 0, 0, 0, false, 1, null, 0)' in seg
     assert 'SelectSweepPath(modelDoc, pathSketch, pathAppend)' in seg
-    assert 'SelectByID2(pathName, "SKETCH", 0, 0, 0, append, 4, null, 0)' in call
+    assert 'SelectCurveOrSketch(modelDoc, pathName, append, 4)' in call
+    assert 'SelectByID2(curveName, "SKETCH", 0, 0, 0, append, mark, null, 0)' in call
 
 
 def test_swept_cut_is_verified_by_volume_decrease_and_tree_entry():
@@ -492,14 +493,16 @@ def test_swept_cut_is_verified_by_volume_decrease_and_tree_entry():
 
 
 def test_is_cut_is_refused_where_it_would_be_silently_ignored():
-    """boss adds material and no loft-cut form exists, so is_cut=true there must fail, not be dropped."""
+    """boss adds material so is_cut=true there must fail, not be dropped; revolve/sweep/loft honour is_cut."""
     call = _features_collapsed()
-    assert 'isCut && (featureType == "boss" || featureType == "loft")' in call
+    assert 'isCut && featureType == "boss"' in call
     assert "bool isCut = p?.Value<bool?>(\"is_cut\") ?? false;" in call
     assert "bool revolveCut = isCut;" in call
+    assert "InsertCutBlend(" in call and "LOFT_CUT_VOLUME_NOT_REDUCED" in call
     params = json.load(open(CONTRACT, encoding="utf-8"))["extrude_feature"]["input"]["params"]
-    assert "Refused for 'boss' and 'loft'" in params["is_cut"]
+    assert "Refused for 'boss'" in params["is_cut"]
     assert "InsertCutSwept5" in params["is_cut"] and "InsertProtrusionSwept4" in params["is_cut"]
+    assert "InsertCutBlend" in params["is_cut"]
     assert "already a removal" in params["is_cut"], "feature_type='cut' + is_cut stays accepted"
 
 

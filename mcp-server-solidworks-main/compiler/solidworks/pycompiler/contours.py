@@ -44,6 +44,8 @@ import copy
 import math
 from bisect import bisect_right
 
+from . import geometry_solver
+
 # 0.1 mm — inside GB/T 1804-m's ±0.1 mm band (6-30 mm dims), so welding never
 # moves geometry outside the drawing's own general tolerance class.
 CONTOUR_WELD_TOL = 1e-4
@@ -223,7 +225,8 @@ def arc_radius_problems(profile, tol=CONTOUR_WELD_TOL):
     """Arcs true_arcs cannot repair, judged after the endpoint weld: a start or end point on the
     centre (no radius), radii further apart than `tol`, or a truing move larger than `tol`.
     [{prim, r1, r2, how[, shift]}]."""
-    welded, _ = weld_profile(profile, tol)
+    resolved, arc_problems = resolve_profile_arcs(profile or [])
+    welded, _ = weld_profile(resolved if not arc_problems else profile, tol)
     out = []
     for i, prim in enumerate(welded):
         if not isinstance(prim, dict) or prim.get("kind") != "arc" or prim.get("construction") is True:
@@ -1177,8 +1180,110 @@ def _keeps(prim, which, corner, point, tol):
     return tol < cut * rho < full * rho - tol
 
 
+def resolve_profile_arcs(profile):
+    """Resolve radius-parameterized and 3-point ``arc`` primitives into canonical center form.
+
+    Existing ``arc`` primitives carrying explicit ``(cx, cy, dir)`` are left untouched.
+    Two deterministic authoring shortcuts are lowered here before filleting/welding:
+      - Radius form: ``(x1, y1, x2, y2, radius, dir[, large_arc])`` -> exact ``(cx, cy)``
+        via ``geometry_solver.solve_arc_center``.
+      - 3-point form: ``(x1, y1, xm, ym, x2, y2[, dir])`` -> exact ``(cx, cy, dir)``
+        via ``geometry_solver.solve_arc_through_3_points``.
+
+    Returns ``(new_profile, problems)``; with problems the input profile is returned unchanged.
+    """
+    profile = list(profile or [])
+    needs_solve = False
+    for prim in profile:
+        if (isinstance(prim, dict) and prim.get("kind") == "arc"
+                and prim.get("cx") is None and prim.get("cy") is None
+                and (prim.get("radius") is not None
+                     or prim.get("xm") is not None or prim.get("ym") is not None)):
+            needs_solve = True
+            break
+    if not needs_solve:
+        return profile, []
+
+    out = [copy.deepcopy(p) for p in profile]
+    problems = []
+    for i, prim in enumerate(out):
+        if not isinstance(prim, dict) or prim.get("kind") != "arc":
+            continue
+        if prim.get("cx") is not None or prim.get("cy") is not None:
+            continue
+        has_radius = prim.get("radius") is not None
+        has_mid = prim.get("xm") is not None or prim.get("ym") is not None
+        if not has_radius and not has_mid:
+            continue
+        label = "profile[%d] (arc)" % i
+        if has_radius and has_mid:
+            problems.append(
+                "%s: specify either 'radius' or 3-point 'xm'/'ym', not both." % label
+            )
+            continue
+        if has_radius:
+            large_arc = prim.get("large_arc", False)
+            try:
+                cx, cy = geometry_solver.solve_arc_center(
+                    prim.get("x1"), prim.get("y1"), prim.get("x2"), prim.get("y2"),
+                    prim.get("radius"), dir=prim.get("dir"), large_arc=large_arc,
+                )
+            except ValueError as ex:
+                problems.append("%s: %s" % (label, ex))
+                continue
+            resolved = {
+                "kind": "arc",
+                "cx": cx, "cy": cy,
+                "x1": float(prim["x1"]), "y1": float(prim["y1"]),
+                "x2": float(prim["x2"]), "y2": float(prim["y2"]),
+                "dir": int(prim["dir"]),
+            }
+            if prim.get("construction") is True:
+                resolved["construction"] = True
+            out[i] = resolved
+        else:
+            try:
+                solved = geometry_solver.solve_arc_through_3_points(
+                    (prim.get("x1"), prim.get("y1")),
+                    (prim.get("xm"), prim.get("ym")),
+                    (prim.get("x2"), prim.get("y2")),
+                )
+            except ValueError as ex:
+                problems.append("%s: %s" % (label, ex))
+                continue
+            explicit_dir = prim.get("dir")
+            if explicit_dir is not None:
+                if isinstance(explicit_dir, bool) or explicit_dir not in (1, -1):
+                    problems.append("%s: arc 'dir' must be 1 (CCW) or -1 (CW) when present." % label)
+                    continue
+                if int(explicit_dir) != solved["dir"]:
+                    sweep_name = "CCW" if solved["dir"] == 1 else "CW"
+                    problems.append(
+                        "%s: 3-point arc through (xm=%.6g, ym=%.6g) sweeps %s (dir=%d), "
+                        "contradicting explicit dir=%d — omit 'dir' or match it."
+                        % (label, float(prim["xm"]), float(prim["ym"]),
+                           sweep_name, solved["dir"], int(explicit_dir))
+                    )
+                    continue
+            resolved = {
+                "kind": "arc",
+                "cx": solved["cx"], "cy": solved["cy"],
+                "x1": solved["x1"], "y1": solved["y1"],
+                "x2": solved["x2"], "y2": solved["y2"],
+                "dir": solved["dir"],
+            }
+            if prim.get("construction") is True:
+                resolved["construction"] = True
+            out[i] = resolved
+    return (profile, problems) if problems else (out, [])
+
+
 def resolve_fillets(profile, tol=CONTOUR_WELD_TOL):
     """Replace each {"kind": "fillet", "radius": r} with the exact tangent arc of that radius.
+
+    Also resolves any radius-parameterized or 3-point ``arc`` primitives first so fillets
+    meeting such arcs have exact center coordinates and downstream contour checks see canonical
+    ``(cx, cy, dir)`` arcs.
 
     A fillet sits in the profile list between the two primitives it rounds, which must be lines or
     arcs sharing an endpoint (the sharp corner, as the drawing dimensions it). The arc's centre is
@@ -1191,6 +1296,9 @@ def resolve_fillets(profile, tol=CONTOUR_WELD_TOL):
     Returns (new_profile, problems); with problems the profile is returned unchanged.
     """
     profile = list(profile or [])
+    profile, arc_problems = resolve_profile_arcs(profile)
+    if arc_problems:
+        return profile, arc_problems
     spots = [i for i, p in enumerate(profile) if isinstance(p, dict) and p.get("kind") == "fillet"]
     if not spots:
         return profile, []

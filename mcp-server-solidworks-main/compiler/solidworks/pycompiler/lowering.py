@@ -117,7 +117,7 @@ def lower_box(node):
 
 
 def _filleted(profile):
-    """The profile with every `fillet` primitive replaced by its exact tangent arc (validated)."""
+    """The profile with radius/3-point arcs solved and every `fillet` replaced by its exact tangent arc."""
     out, problems = contours.resolve_fillets(profile)
     if problems:
         raise ValueError("; ".join(problems))
@@ -197,6 +197,12 @@ def _profile_op(prim):
     if kind == "arc":
         # arc_center: exact centre + endpoints + sweep sense — radius-exact and stable for
         # shallow arcs (created with AddToDB, ADR on arc_center); mirrors analyze's 'dir'.
+        # Radius-parameterized and 3-point arcs are already lowered by _filleted; guard direct callers too.
+        if prim.get("cx") is None or prim.get("cy") is None:
+            resolved, problems = contours.resolve_profile_arcs([prim])
+            if problems:
+                raise ValueError("; ".join(problems))
+            prim = resolved[0]
         params = {"entity_type": "arc_center",
                   "cx": float(prim["cx"]), "cy": float(prim["cy"]),
                   "x1": float(prim["x1"]), "y1": float(prim["y1"]),
@@ -412,6 +418,30 @@ def lower_helix(node, base_diameter=None):
     return [Op("create_helix", params, note)]
 
 
+def lower_projected_curve(node, sketch_names=None, face_indices=None):
+    """projected_curve -> ONE create_projected_curve op.
+
+    Two modes:
+      - 'sketch_on_sketch' (default): intersects the extruded projections of 2 non-parallel
+        earlier 2D sketches (referenced by runtime sketch names).
+      - 'sketch_on_face': projects 1 earlier 2D sketch onto >= 1 resolved face indices.
+    """
+    mode = node.get("mode", "sketch_on_sketch")
+    params = {"mode": mode}
+    if node.get("reverse") is True:
+        params["reverse"] = True
+    if mode == "sketch_on_sketch":
+        names = list(sketch_names or [])
+        params["sketches"] = names
+        note = "projected curve (sketch_on_sketch) from %s" % names
+    else:
+        sk_name = sketch_names[0] if sketch_names else node_feature(node["sketch"])
+        params["sketch"] = sk_name
+        params["face_indices"] = [int(i) for i in (face_indices or [])]
+        note = "projected curve (sketch_on_face) '%s' onto %d face(s)" % (sk_name, len(params["face_indices"]))
+    return [Op("create_projected_curve", params, note)]
+
+
 def lower_sweep(node):
     """sweep -> ONE extrude_feature(sweep).
     Profile is EITHER the ACTIVE sketch (immediately preceding sketch node) OR a built-in circular
@@ -523,26 +553,31 @@ def lower_circular_pattern(node):
 
 
 def lower_loft(node, profile_names, guide_names=None):
-    """loft -> ONE extrude_feature(loft) over 2+ profile sketches and optional open guide sketches.
-    Both profiles and guides are referenced by their RUNTIME sketch names (resolved from
+    """loft -> ONE extrude_feature(loft) over 2+ profile sketches and optional guide curves.
+    Both profiles and guides are referenced by their RUNTIME sketch/curve names (resolved from
     node_features) and serialized as JSON-array STRINGS per the execution contract.
-    When guides are present, guide_influence defaults to 'global' (measured in SolidWorks to
-    merge tangent guide regions into one seamless loft face instead of splitting along each guide)."""
+    operation='boss' (default) calls InsertProtrusionBlend2 (guide_influence defaults to 'global'
+    when guides are supplied); operation='cut' emits is_cut=True -> InsertCutBlend."""
+    is_cut = node.get("operation", "boss") == "cut"
     params = {"feature_type": "loft", "profiles": json.dumps(profile_names)}
+    if is_cut:
+        params["is_cut"] = True
     if guide_names:
         params["guide_curves"] = json.dumps(guide_names)
-        params["guide_influence"] = node.get("guide_influence") or "global"
-    elif node.get("guide_influence") and node.get("guide_influence") != "global":
+        if not is_cut:
+            params["guide_influence"] = node.get("guide_influence") or "global"
+    elif (not is_cut) and node.get("guide_influence") and node.get("guide_influence") != "global":
         params["guide_influence"] = node["guide_influence"]
     if node.get("start_tangency") and node.get("start_tangency") != "none":
         params["start_tangency"] = node["start_tangency"]
     if node.get("end_tangency") and node.get("end_tangency") != "none":
         params["end_tangency"] = node["end_tangency"]
-    if node.get("start_tangent_length") is not None:
-        params["start_tangent_length"] = float(node["start_tangent_length"])
-    if node.get("end_tangent_length") is not None:
-        params["end_tangent_length"] = float(node["end_tangent_length"])
-    note = "loft over %d profiles %s" % (len(profile_names), profile_names)
+    if not is_cut:
+        if node.get("start_tangent_length") is not None:
+            params["start_tangent_length"] = float(node["start_tangent_length"])
+        if node.get("end_tangent_length") is not None:
+            params["end_tangent_length"] = float(node["end_tangent_length"])
+    note = "loft %s over %d profiles %s" % ("cut" if is_cut else "boss", len(profile_names), profile_names)
     if guide_names:
         note += " with %d guides %s" % (len(guide_names), guide_names)
     return [Op("extrude_feature", params, note)]

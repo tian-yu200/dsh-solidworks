@@ -30,7 +30,12 @@ from pathlib import Path
 
 from PIL import Image
 
+import intake
+from image_source import is_dxf, resolve_image_path
 from intake import _open_source
+
+_DEFAULT_OPEN_SOURCE = _open_source
+MAX_PDF_VECTOR_TEXTS = 1000
 
 # The helper is kept as text (not a separate file) so the adapter stays a single deployable tree
 # and the exact engine calls are reviewable next to the Python that parses them.
@@ -267,47 +272,304 @@ def _to_source_box(box, scale, rotate, out_size, src_size):
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
-def read_text(image_path, rotations=(0, 90, 270), page=1):
-    """OCR the whole sheet. Returns {"lang", "source_pixels", "texts": [...], "pdf"}.
+def _dxf_facts_to_texts(facts):
+    """Derive a normalized texts[] table from extract_dxf_facts() output for callers expecting texts[]."""
+    out = []
+    for dim in facts.get("dimensions") or []:
+        display = (dim.get("text") or "").strip()
+        if not display and dim.get("actual_measurement_mm") is not None:
+            display = str(dim["actual_measurement_mm"])
+        if not display:
+            continue
+        out.append({
+            "text": display,
+            "raw": display,
+            "box": None,
+            "grid_cell": None,
+            "rotation": 0,
+            "confidence": 1.0,
+            "source": "dxf_dimension",
+            "entity_type": dim.get("entity_type") or "DIMENSION",
+            "layer": dim.get("layer") or "",
+            "actual_measurement_mm": dim.get("actual_measurement_mm"),
+            "pos_mm": dim.get("pos_mm"),
+        })
+    for item in facts.get("texts") or []:
+        display = (item.get("text") or "").strip()
+        if not display:
+            continue
+        out.append({
+            "text": display,
+            "raw": display,
+            "box": None,
+            "grid_cell": None,
+            "rotation": 0,
+            "confidence": 1.0,
+            "source": "dxf_text",
+            "entity_type": item.get("entity_type") or "TEXT",
+            "layer": item.get("layer") or "",
+            "pos_mm": item.get("pos_mm"),
+        })
+    return out
 
-    Every text is {text, raw, box, grid_cell, rotation, confidence}. The same text found in more
-    than one rotation is merged (the 0-degree read wins; a rotation only contributes texts the
-    upright pass did not already cover in the same place). A PDF page is OCR'd from its rendered
-    PNG; "pdf" names the page, else it is None.
+
+def read_dxf(path, page=1):
+    """Extract deterministic CAD dimensions, text annotations and geometry from a local DXF file."""
+    intake._check_page(page)
+    if page != 1:
+        raise RuntimeError(f"PAGE_NOT_APPLICABLE: {path} is a DXF drawing, not a PDF; omit page.")
+    try:
+        size_bytes = Path(path).stat().st_size
+    except OSError as exc:
+        raise RuntimeError(f"FILE_UNREADABLE: cannot read {path}: {exc}")
+    if size_bytes > intake.MAX_SOURCE_BYTES:
+        raise RuntimeError(
+            f"IMAGE_FILE_TOO_LARGE: {path} is {size_bytes} B, over the {intake.MAX_SOURCE_BYTES} B limit."
+        )
+    started = time.time()
+    try:
+        import dxf_extractor
+    except ImportError as exc:
+        raise RuntimeError(f"DXF_SUPPORT_MISSING: ezdxf/dxf_extractor is unavailable: {exc}")
+    facts = dxf_extractor.extract_dxf_facts(str(path))
+    if not isinstance(facts, dict) or facts.get("status") != "ok":
+        code = (facts or {}).get("error_code") or "DXF_PARSE_ERROR"
+        message = (facts or {}).get("message") or f"failed to parse DXF: {path}"
+        raise RuntimeError(f"{code}: {message}")
+    return {
+        "source_kind": "dxf",
+        "resolved_path": str(path),
+        "dxf_facts": facts,
+        "lang": None,
+        "source_pixels": None,
+        "texts": _dxf_facts_to_texts(facts),
+        "elapsed_s": round(time.time() - started, 2),
+        "pdf": None,
+    }
+
+
+def _pdf_rect_to_pixels(page, rect, src_size):
+    """Map PDF page rect (left, bottom, right, top) into rendered PNG pixels [x0, y0, x1, y1]."""
+    import ctypes
+    import pypdfium2.raw as pdfium_c
+
+    width, height = int(src_size[0]), int(src_size[1])
+    if width <= 0 or height <= 0:
+        return None
+    left, bottom, right, top = rect
+    xs = []
+    ys = []
+    for px_pt, py_pt in ((left, bottom), (right, bottom), (left, top), (right, top)):
+        dx = ctypes.c_int()
+        dy = ctypes.c_int()
+        ok = pdfium_c.FPDF_PageToDevice(
+            page.raw, 0, 0, width, height, 0,
+            float(px_pt), float(py_pt),
+            ctypes.byref(dx), ctypes.byref(dy),
+        )
+        if not ok:
+            return None
+        xs.append(dx.value)
+        ys.append(dy.value)
+    x0 = max(0, min(width, min(xs)))
+    y0 = max(0, min(height, min(ys)))
+    x1 = max(0, min(width, max(xs)))
+    y1 = max(0, min(height, max(ys)))
+    return [round(float(x0), 1), round(float(y0), 1), round(float(x1), 1), round(float(y1), 1)]
+
+
+def _extract_pdf_page_vector_texts(pdf_path, page_number, src_size):
+    """Extract structured vector text lines + rendered-pixel boxes from 1-based `page_number`."""
+    import pypdfium2 as pdfium
+
+    items = []
+    doc = pdfium.PdfDocument(str(pdf_path))
+    try:
+        if page_number < 1 or page_number > len(doc):
+            return items
+        page = doc[page_number - 1]
+        try:
+            tp = page.get_textpage()
+            try:
+                rect_count = int(tp.count_rects())
+                for idx in range(rect_count):
+                    if len(items) >= MAX_PDF_VECTOR_TEXTS:
+                        break
+                    try:
+                        rect = tp.get_rect(idx)
+                        raw_txt = tp.get_text_bounded(*rect) or ""
+                    except Exception:  # noqa: BLE001
+                        continue
+                    lines = [ln.strip() for ln in raw_txt.splitlines() if ln.strip()]
+                    if not lines:
+                        continue
+                    box = None
+                    try:
+                        box = _pdf_rect_to_pixels(page, rect, src_size)
+                    except Exception:  # noqa: BLE001
+                        box = None
+                    cell = _grid_cell(box, src_size) if box is not None else None
+                    for line in lines:
+                        if len(items) >= MAX_PDF_VECTOR_TEXTS:
+                            break
+                        items.append({
+                            "text": line,
+                            "raw": line,
+                            "box": box,
+                            "grid_cell": cell,
+                            "rotation": 0,
+                            "confidence": 1.0,
+                            "source": "pdf_text_layer",
+                        })
+                if not items:
+                    full_text = tp.get_text_bounded() or ""
+                    for line in full_text.splitlines():
+                        cleaned = line.strip()
+                        if not cleaned:
+                            continue
+                        if len(items) >= MAX_PDF_VECTOR_TEXTS:
+                            break
+                        items.append({
+                            "text": cleaned,
+                            "raw": cleaned,
+                            "box": None,
+                            "grid_cell": None,
+                            "rotation": 0,
+                            "confidence": 1.0,
+                            "source": "pdf_text_layer",
+                        })
+            finally:
+                try:
+                    tp.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            try:
+                page.close()
+            except Exception:  # noqa: BLE001
+                pass
+    finally:
+        try:
+            doc.close()
+        except Exception:  # noqa: BLE001
+            pass
+    return items
+
+
+def _extract_pdf_vector_layer(pdf_path, page_number, src_size):
+    """Probe a PDF and extract structured vector text lines for `page_number`. Never raises."""
+    try:
+        import pdf_vector_probe
+        probe = pdf_vector_probe.probe_pdf_text(str(pdf_path))
+    except Exception:  # noqa: BLE001
+        return None, []
+    if not isinstance(probe, dict) or probe.get("status") != "ok":
+        return None, []
+    page_info = None
+    for entry in probe.get("per_page") or []:
+        if entry.get("page") == page_number:
+            page_info = entry
+            break
+    page_has_text = bool(page_info.get("has_text")) if page_info is not None else bool(probe.get("has_text_layer"))
+    vector_probe = {
+        "kind": probe.get("kind"),
+        "has_text_layer": page_has_text,
+        "document_has_text_layer": bool(probe.get("has_text_layer")),
+        "page_kind": page_info.get("kind") if page_info is not None else probe.get("kind"),
+        "page_char_count": int(page_info.get("char_count", 0)) if page_info is not None else 0,
+        "page_path_count": int(page_info.get("path_count", 0)) if page_info is not None else 0,
+        "page_image_count": int(page_info.get("image_count", 0)) if page_info is not None else 0,
+    }
+    vector_texts = []
+    if page_has_text:
+        try:
+            vector_texts = _extract_pdf_page_vector_texts(pdf_path, page_number, src_size)
+        except Exception:  # noqa: BLE001
+            vector_texts = []
+    return vector_probe, vector_texts
+
+
+def read_text(image_path, rotations=(0, 90, 270), page=1):
+    """Extract drawing text via DXF vector facts, PDF vector text layer, and/or Windows OCR.
+
+    For DXF drawings, returns deterministic CAD vector facts directly (no OCR needed).
+    For PDF drawings, probes the vector/text layer for the requested page and attaches
+    `vector_probe` + `vector_texts`; if Windows OCR is unavailable on a page with a genuine
+    electronic vector text layer, falls back cleanly to `source_kind="pdf_vector"` instead of
+    failing. Pure scanned PDFs and raster images preserve existing `OcrUnavailable` behavior.
     """
+    if _open_source is _DEFAULT_OPEN_SOURCE:
+        intake._check_page(page)
+        resolved = resolve_image_path(image_path, intake.INTAKE_ROOT.parent.parent)
+        if is_dxf(resolved):
+            return read_dxf(resolved, page=page)
+
     path, validated_image, pdf = _open_source(image_path, page)
     src_size = validated_image.size
     validated_image.close()
     started = time.time()
+
+    vector_probe = None
+    vector_texts = None
+    has_genuine_vector_text = False
+    if pdf and pdf.get("path"):
+        vector_probe, vector_texts = _extract_pdf_vector_layer(
+            pdf["path"], pdf.get("page", page), src_size
+        )
+        has_genuine_vector_text = bool(
+            vector_probe and vector_probe.get("page_kind") == "vector" and vector_texts
+        )
+
     workdir = tempfile.mkdtemp(prefix="ocr_")
     try:
         merged = []
         lang = None
-        for rotate in rotations:
-            prepared, scale = _prepare(path, workdir, rotate)
-            with Image.open(prepared) as out_img:
-                out_size = out_img.size
-            payload = _run_helper(prepared, workdir)
-            lang = lang or payload.get("lang")
-            for row in payload.get("lines") or []:
-                text = (row.get("text") or "").strip()
-                if not text:
-                    continue
-                box = _to_source_box(row.get("box") or [0, 0, 0, 0], scale, rotate,
-                                     out_size, src_size)
-                norm = _normalise(text)
-                raw_box = list(row.get("box") or [0, 0, 0, 0])
-                merged.append({"text": norm, "raw": text, "box": box, "raw_box": raw_box,
-                               "grid_cell": _grid_cell(box, src_size),
-                               "rotation": rotate,
-                               "confidence": row.get("confidence")})
-        return {
+        try:
+            for rotate in rotations:
+                prepared, scale = _prepare(path, workdir, rotate)
+                with Image.open(prepared) as out_img:
+                    out_size = out_img.size
+                payload = _run_helper(prepared, workdir)
+                lang = lang or payload.get("lang")
+                for row in payload.get("lines") or []:
+                    text = (row.get("text") or "").strip()
+                    if not text:
+                        continue
+                    box = _to_source_box(row.get("box") or [0, 0, 0, 0], scale, rotate,
+                                         out_size, src_size)
+                    norm = _normalise(text)
+                    raw_box = list(row.get("box") or [0, 0, 0, 0])
+                    merged.append({"text": norm, "raw": text, "box": box, "raw_box": raw_box,
+                                   "grid_cell": _grid_cell(box, src_size),
+                                   "rotation": rotate,
+                                   "confidence": row.get("confidence")})
+        except OcrUnavailable as exc:
+            if has_genuine_vector_text:
+                return {
+                    "source_kind": "pdf_vector",
+                    "lang": None,
+                    "source_pixels": list(src_size),
+                    "texts": vector_texts,
+                    "vector_probe": vector_probe,
+                    "vector_texts": vector_texts,
+                    "ocr_fallback_reason": str(exc),
+                    "elapsed_s": round(time.time() - started, 2),
+                    "pdf": pdf,
+                }
+            raise
+
+        result = {
             "lang": lang,
             "source_pixels": list(src_size),
             "texts": _merge(merged, src_size),
             "elapsed_s": round(time.time() - started, 2),
             "pdf": pdf,
         }
+        if pdf and vector_probe is not None:
+            result["source_kind"] = "pdf_hybrid" if has_genuine_vector_text else "pdf_ocr"
+            result["vector_probe"] = vector_probe
+            result["vector_texts"] = vector_texts
+        return result
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -391,19 +653,92 @@ def _merge(items, src_size):
 
 
 def result_payload(image_path, page=1):
-    """The one-line JSON the MCP tool returns (no image: the answer is the TEXT table).
+    """The one-line JSON the MCP tool returns (no image: the answer is the TEXT/vector table).
 
-    Kept deliberately small — one row per text, no per-character boxes. The model maps these
-    values to features; anything it still cannot settle is asked, and a crop of the same area is
-    then cheap because the OCR pass already told it WHERE to look.
+    Dispatches DXF files directly to deterministic CAD vector extraction, augments PDFs with
+    `vector_probe` + `vector_texts` (and falls back cleanly to PDF vector text if Windows OCR
+    is unavailable on a vector text page), and preserves the compact OCR table for images.
     """
     data = read_text(image_path, page=page)
     texts = data["texts"]
     pdf = data["pdf"]
+    source_kind = data.get("source_kind")
+
+    if source_kind == "dxf":
+        payload = {
+            "status": "completed",
+            "risk": "read",
+            "action": "dxf_facts",
+            "source_kind": "dxf",
+            "image_path": data.get("resolved_path") or str(Path(image_path)),
+            "dxf_facts": data["dxf_facts"],
+            "text_count": len(texts),
+            "elapsed_s": data["elapsed_s"],
+            "texts": texts,
+            "read_next": (
+                "Deterministic CAD vector facts extracted directly from DXF (EXPLICIT ground truth "
+                "in mm; not OCR candidates). Use dxf_facts (dimensions, texts, bbox_mm, circles/arcs, "
+                "closed_polylines) as authoritative CAD geometry and dimensions; check any warnings "
+                "(e.g. unitless $INSUNITS or truncation) and ask only for genuinely missing constraints."
+            ),
+        }
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    if source_kind == "pdf_vector":
+        vector_texts = data["vector_texts"]
+        payload = {
+            "status": "completed",
+            "risk": "read",
+            "action": "pdf_vector_text",
+            "source_kind": "pdf_vector",
+            "image_path": str(Path(image_path)),
+            **({"pdf": {k: v for k, v in pdf.items() if k != "pages"}} if pdf else {}),
+            "source_pixels": data["source_pixels"],
+            "ocr_language": None,
+            "ocr_fallback_reason": data["ocr_fallback_reason"],
+            "vector_probe": data["vector_probe"],
+            "vector_texts": vector_texts,
+            "vector_text_count": len(vector_texts),
+            "text_count": len(texts),
+            "elapsed_s": data["elapsed_s"],
+            "texts": texts,
+            "read_next": (
+                "Extracted directly from the electronic PDF text layer (higher-trust EXPLICIT ground "
+                "truth; Windows OCR was unavailable and skipped). Verify feature association visually "
+                "with read_drawing_region (and check for any SHX/curved annotations not present in the "
+                "text layer). Use EXPLICIT / DERIVED (formula and constraints) / USER / UNKNOWN."
+            ),
+        }
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+    vector_probe = data.get("vector_probe")
+    vector_texts = data.get("vector_texts")
+    has_vector_layer = bool(
+        vector_probe and vector_probe.get("page_kind") == "vector" and vector_texts
+    )
+    if has_vector_layer:
+        read_next = (
+            "Electronic PDF text layer detected: vector_texts is extracted directly from the PDF "
+            "text layer (higher-trust EXPLICIT ground truth; prefer vector_texts over OCR texts[] "
+            "for matching labels). OCR texts[] is an optional CANDIDATE supplement (e.g. for "
+            "SHX/curved labels): verify against the original image. Use EXPLICIT / DERIVED "
+            "(formula and constraints) / USER / UNKNOWN. Combine genuinely missing dimensions and "
+            "compact plan approval in one question round. Tool failures are technical failures, "
+            "not missing dimensions."
+        )
+    else:
+        read_next = (
+            "Optional CANDIDATE table: verify against the original image. Use EXPLICIT / "
+            "DERIVED (formula and constraints) / USER / UNKNOWN. Combine genuinely "
+            "missing dimensions and compact plan approval in one question round. "
+            "Tool failures are technical failures, not missing dimensions."
+        )
+
     payload = {
         "status": "completed",
         "risk": "read",
         "action": "ocr",
+        **({"source_kind": source_kind} if source_kind else {}),
         "image_path": str(Path(image_path)),
         # The page list already came with the overview; OCR only names the page it read.
         **({"pdf": {k: v for k, v in pdf.items() if k != "pages"}} if pdf else {}),
@@ -417,9 +752,9 @@ def result_payload(image_path, page=1):
              "confidence": t["confidence"]}
             for t in texts
         ],
-        "read_next": ("Optional CANDIDATE table: verify against the original image. Use EXPLICIT / "
-                      "DERIVED (formula and constraints) / USER / UNKNOWN. Combine genuinely "
-                      "missing dimensions and compact plan approval in one question round. "
-                      "Tool failures are technical failures, not missing dimensions."),
+        **({"vector_probe": vector_probe} if vector_probe is not None else {}),
+        **({"vector_texts": vector_texts, "vector_text_count": len(vector_texts)}
+           if vector_texts is not None else {}),
+        "read_next": read_next,
     }
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

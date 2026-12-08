@@ -11,13 +11,46 @@ POSITION_FIELDS = {"ref", "frame", "reversed", "reverse", "flip", "axis", "direc
 REFERENCE_FIELDS = {"node", "sketch", "seed", "body", "path", "profiles", "guides", "feature", "features"}
 
 
+def _normalize_arc_primitive(p):
+    """Resolve radius-form or 3-point arc primitives to canonical (cx, cy, dir) form."""
+    if not isinstance(p, dict) or p.get("kind") != "arc":
+        return p
+    if "cx" in p and "cy" in p:
+        return p
+    try:
+        from pycompiler import geometry_solver
+        if "xm" in p and "ym" in p:
+            solved = geometry_solver.solve_arc_through_3_points(
+                (p["x1"], p["y1"]), (p["xm"], p["ym"]), (p["x2"], p["y2"])
+            )
+            out = dict(p)
+            out["cx"], out["cy"], out["dir"] = solved["cx"], solved["cy"], solved["dir"]
+            for k in ("xm", "ym", "radius", "large_arc"):
+                out.pop(k, None)
+            return out
+        if "radius" in p and "dir" in p:
+            cx, cy = geometry_solver.solve_arc_center(
+                p["x1"], p["y1"], p["x2"], p["y2"],
+                p["radius"], p["dir"], bool(p.get("large_arc", False)),
+            )
+            out = dict(p)
+            out["cx"], out["cy"] = cx, cy
+            for k in ("radius", "large_arc"):
+                out.pop(k, None)
+            return out
+    except Exception:  # noqa: BLE001 - fall back safely if invalid/unresolvable
+        return p
+    return p
+
+
 def _profile_contract(profile):
     """Keep primitive dimensions and points for whole-sketch rigid congruence."""
     geometry = []
-    for p in profile:
+    for raw_p in profile:
+        p = _normalize_arc_primitive(raw_p)
         kind = p["kind"]
         center = (p.get("cx", 0), p.get("cy", 0))
-        coord = {"cx", "cy", "x1", "y1", "x2", "y2", "points", "angle", "dir"}
+        coord = {"cx", "cy", "x1", "y1", "x2", "y2", "xm", "ym", "points", "angle", "dir"}
         item = {k: v for k, v in p.items() if k not in coord | DESCRIPTIVE}
         item.setdefault("construction", False)
         pts = []
@@ -43,7 +76,7 @@ def _profile_contract(profile):
                 pts = [center,a,b]
                 u,v = (a[0]-center[0],a[1]-center[1]), (b[0]-center[0],b[1]-center[1])
                 item["radii"] = [math.hypot(*u),math.hypot(*v)]
-                if kind == "arc":
+                if kind == "arc" and "dir" in p:
                     item["sweep"] = (math.atan2(u[0]*v[1]-u[1]*v[0],u[0]*v[0]+u[1]*v[1])*p["dir"]) % (2*math.pi)
         elif kind == "spline":
             pts = list(zip(p["points"][::2],p["points"][1::2]))
@@ -127,9 +160,108 @@ def _profile_equal(left, right):
     return False
 
 
+_IDENTITY_AND_IGNORED_FIELDS = frozenset({"id", "name"}) | DESCRIPTIVE | POSITION_FIELDS
+_BOX_ALLOWED_FIELDS = _IDENTITY_AND_IGNORED_FIELDS | frozenset({"type", "width", "depth", "height"})
+_HOLE_ALLOWED_FIELDS = _IDENTITY_AND_IGNORED_FIELDS | frozenset({"type", "diameter", "depth"})
+
+
+def _is_finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _canonicalize_design_nodes(nodes):
+    """Expand pure convenience nodes into canonical sketch+extrude pairs for design comparison.
+
+    - ``box(width, depth, height)`` -> ``[sketch(rectangle width x depth), extrude(boss, blind, height)]``
+    - ``hole(diameter, depth)`` (without counterbore/thread/extra fields)
+      -> ``[sketch(circle diameter), extrude(cut, through_all | blind depth)]``
+
+    Only applied when ``design=True`` so representation fingerprints stay distinct while
+    geometrically identical repairs are admitted without blocking for confirmation.
+    """
+    existing_ids = {
+        n["id"] for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)
+    }
+    counter = 0
+
+    def next_sketch_id(base):
+        nonlocal counter
+        while True:
+            candidate = "__canon_sketch_%d_%s" % (counter, base)
+            counter += 1
+            if candidate not in existing_ids:
+                existing_ids.add(candidate)
+                return candidate
+
+    expanded = []
+    for idx, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            expanded.append(node)
+            continue
+        ntype = node.get("type")
+        orig_id = node.get("id", "node-%d" % idx)
+        if (
+            ntype == "box"
+            and set(node.keys()).issubset(_BOX_ALLOWED_FIELDS)
+            and _is_finite_number(node.get("width"))
+            and _is_finite_number(node.get("depth"))
+            and _is_finite_number(node.get("height"))
+        ):
+            sk_id = next_sketch_id(orig_id)
+            expanded.append({
+                "id": sk_id,
+                "type": "sketch",
+                "profile": [{"kind": "rectangle", "width": node["width"], "height": node["depth"]}],
+            })
+            expanded.append({
+                "id": orig_id,
+                "type": "extrude",
+                "sketch": sk_id,
+                "operation": "boss",
+                "end": "blind",
+                "depth": node["height"],
+            })
+            continue
+        if (
+            ntype == "hole"
+            and set(node.keys()).issubset(_HOLE_ALLOWED_FIELDS)
+            and _is_finite_number(node.get("diameter"))
+            and (
+                node.get("depth") in ("through_all", "through")
+                or _is_finite_number(node.get("depth"))
+            )
+        ):
+            sk_id = next_sketch_id(orig_id)
+            depth = node["depth"]
+            extrude = {
+                "id": orig_id,
+                "type": "extrude",
+                "sketch": sk_id,
+                "operation": "cut",
+            }
+            if depth in ("through_all", "through"):
+                extrude["end"] = "through_all"
+            else:
+                extrude["end"] = "blind"
+                extrude["depth"] = depth
+            expanded.append({
+                "id": sk_id,
+                "type": "sketch",
+                "profile": [{"kind": "circle", "diameter": node["diameter"]}],
+            })
+            expanded.append(extrude)
+            continue
+        expanded.append(node)
+    return expanded
+
+
 def _normalized_graph(graph, *, design):
-    nodes = graph.get("nodes") or []
-    ids = {n["id"]: "node-%s" % i for i,n in enumerate(nodes)}
+    working = copy.deepcopy(graph)
+    nodes = working.get("nodes") or []
+    if design and isinstance(working.get("nodes"), list):
+        nodes = _canonicalize_design_nodes(nodes)
+        working["nodes"] = nodes
+    ids = {n["id"]: "node-%s" % i for i,n in enumerate(nodes) if isinstance(n, dict) and "id" in n}
 
     def clean(value, key=""):
         if isinstance(value,dict):
@@ -141,7 +273,7 @@ def _normalized_graph(graph, *, design):
             return ids.get(value,value)
         return value
 
-    result = clean(copy.deepcopy(graph))
+    result = clean(working)
     result.pop("id",None)
     result.pop("name",None)
     for node in result["nodes"]:
@@ -154,6 +286,7 @@ def _normalized_graph(graph, *, design):
         if isinstance(node.get("profile"),list):
             node["profile"] = _profile_contract(node["profile"])
         if node["type"] == "extrude":
+            node.setdefault("operation", "boss")
             end = node.get("end") or ("through_all" if node.get("through") or node.get("depth") in ("through","through_all") else "blind")
             node["end"] = end
             node.pop("through",None)

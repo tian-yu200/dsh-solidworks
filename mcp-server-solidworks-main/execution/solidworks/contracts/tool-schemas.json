@@ -120,12 +120,12 @@
     "axis_y1": "number (revolve only — Y of first endpoint of centerline segment)",
     "axis_x2": "number (revolve only — X of second endpoint of centerline segment)",
     "axis_y2": "number (revolve only — Y of second endpoint of centerline segment; default 0.001)",
-    "is_cut": "boolean (revolve and sweep — optional, default false. revolve: FeatureRevolve2's 4th argument IsCut, so the revolved profile removes material — the feature_graph revolve node's operation='cut' lowers to this. sweep: calls InsertCutSwept5 (22 args, reflected) instead of InsertProtrusionSwept4 (20 args) on the SAME profile mark 1 / path mark 4 selection, and the result is verified by a real volume DECREASE measured on the unrounded body volume plus the feature's presence in the tree, so a profile swept through air fails SWEEP_CUT_VOLUME_NOT_REDUCED instead of reporting success. Refused for 'boss' and 'loft' (INVALID_PARAMETER: a boss adds material, and no loft-cut form is exposed here); tolerated-but-redundant for feature_type='cut', which is already a removal)",
-    "path_sketch": "string (sweep only — name of the sketch OR helix/reference curve feature containing the sweep path; selected with Mark=4)",
+    "is_cut": "boolean (revolve, sweep, and loft — optional, default false. revolve: FeatureRevolve2's 4th argument IsCut, so the revolved profile removes material — the feature_graph revolve node's operation='cut' lowers to this. sweep: calls InsertCutSwept5 (22 args, reflected) instead of InsertProtrusionSwept4 (20 args) on the SAME profile mark 1 / path mark 4 selection, and the result is verified by a real volume DECREASE measured on the unrounded body volume plus the feature's presence in the tree, so a profile swept through air fails SWEEP_CUT_VOLUME_NOT_REDUCED instead of reporting success. loft: calls InsertCutBlend (12 args, reflected) instead of InsertProtrusionBlend2 (18 args) on the SAME profile/guide selection (rejects start/end_tangent_length and guide_influence) and verifies volume DECREASE (LOFT_CUT_VOLUME_NOT_REDUCED). Refused for 'boss' (INVALID_PARAMETER: a boss adds material); tolerated-but-redundant for feature_type='cut', which is already a removal)",
+    "path_sketch": "string (sweep only — name of the sketch OR helix/projected_curve reference curve feature containing the sweep path; selected with Mark=4)",
     "circular_profile_diameter": "number (sweep only, optional, > 0 meters — enables SolidWorks built-in CircularProfile sweep along path_sketch with no profile sketch required; works for both boss and cut)",
     "merge": "boolean (sweep boss only, optional, default true — merge swept solid with existing bodies)",
     "profiles": "string (loft only — JSON array of sketch names e.g. '[\"Sketch1\",\"Sketch2\"]', minimum 2)",
-    "guide_curves": "string (loft only, optional — JSON array of open guide-curve sketch names e.g. '[\"Sketch3\",\"Sketch4\"]', one curve per sketch, selected with Mark=2; each guide must intersect every profile contour)",
+    "guide_curves": "string (loft only, optional — JSON array of open guide-curve sketch or 3D reference curve names e.g. '[\"Sketch3\",\"Curve1\"]', selected with Mark=2; each guide must intersect every profile contour)",
     "start_tangency": "string (loft only, optional, default 'none': 'none' | 'normal_to_profile' | 'all_faces')",
     "end_tangency": "string (loft only, optional, default 'none': 'none' | 'normal_to_profile' | 'all_faces')",
     "start_tangent_length": "number (loft only, optional, default 1.0 when start_tangency != 'none'; finite in (0, 10])",
@@ -137,7 +137,22 @@
     "mid_plane": "boolean (optional, default false; boss/cut — swEndCondMidPlane: extrudes SYMMETRICALLY about the sketch plane, depth = TOTAL width; conflicts with through/up_to_face_index)"
    }
   },
-  "output": "→ see execution-response.json. For feature_type='sweep' with is_cut=true, result_geometry adds {swept_cut, swept_cut_type, profile_sketch, path_sketch, volume_before, volume_after, volume_delta, volume_direction='decrease', faces_before/edges_before/vertices_before and the post-cut faces/edges/vertices}. Swept-cut failure codes: INVALID_PARAMETER, PROFILE_NOT_FOUND, SKETCH_NOT_FOUND, SWEEP_CUT_FAILED (null return, nothing added), SWEEP_CUT_NOT_PERSISTED, SWEEP_CUT_VOLUME_UNREADABLE, SWEEP_CUT_VOLUME_NOT_REDUCED"
+  "output": "→ see execution-response.json. For feature_type='sweep' with is_cut=true, result_geometry adds {swept_cut, swept_cut_type, profile_sketch, path_sketch, volume_before, volume_after, volume_delta, volume_direction='decrease', faces_before/edges_before/vertices_before and the post-cut faces/edges/vertices}. Swept-cut failure codes: INVALID_PARAMETER, PROFILE_NOT_FOUND, SKETCH_NOT_FOUND, SWEEP_CUT_FAILED (null return, nothing added), SWEEP_CUT_NOT_PERSISTED, SWEEP_CUT_VOLUME_UNREADABLE, SWEEP_CUT_VOLUME_NOT_REDUCED. For feature_type='loft' with is_cut=true, result_geometry adds {loft_cut, loft_cut_type, volume_before, volume_after, volume_delta, volume_direction='decrease', faces_before/edges_before/vertices_before, faces/edges/vertices}. Loft-cut failure codes: LOFT_CUT_FAILED, LOFT_CUT_NOT_PERSISTED, LOFT_CUT_VOLUME_UNREADABLE, LOFT_CUT_VOLUME_NOT_REDUCED"
+ },
+ "create_projected_curve": {
+  "description": "Creates a 3D reference curve via IModelDoc2.IInsertProjectedSketch2(Reverse) by projecting two non-parallel 2D sketches onto each other (sketch_on_sketch, both Mark=4 with Mark=0 fallback) or projecting one 2D sketch (Mark=4) onto >= 1 model faces (Mark=1). Usable as sweep.path and loft.guides.",
+  "input": {
+   "operation_id": "string (required, unique idempotency key)",
+   "state_version": "integer (required, must match current execution state)",
+   "params": {
+    "mode": "string (optional, default 'sketch_on_sketch': 'sketch_on_sketch' | 'sketch_on_face')",
+    "sketches": "array or JSON string (sketch_on_sketch: 2 distinct runtime sketch names)",
+    "sketch": "string (sketch_on_face: runtime sketch name)",
+    "face_indices": "array or JSON string (sketch_on_face: >= 1 face indices from analyze_model(faces))",
+    "reverse": "boolean (optional, default false — flips projection direction)"
+   }
+  },
+  "output": "→ see execution-response.json (CadState.Features = [created projected curve feature name]; result_geometry adds {projected_curve, projected_curve_type, mode, reverse})"
  },
  "create_helix": {
   "description": "Creates a 3D Helix/Spiral reference curve from a single-circle base sketch. Supports constant pitch (IModelDoc2.InsertHelix) and variable pitch (IFeatureManager.InsertVariablePitchHelix + AddVariablePitchHelixFirstPitchAndDiameter + AddVariablePitchHelixSegment + EndVariablePitchHelix). On SolidWorks 2025, variable-pitch modes pitch_and_revolution and height_and_pitch are analytically converted to HeightAndRevolution via the exact trapezoidal integral dh = drev * (p_prev + p_curr) / 2 so IHelixFeatureData reads back the exact requested (revolution, pitch, height, diameter) table. Right-hand helix: clockwise=false with reverse=false (or both true).",

@@ -545,6 +545,63 @@ def resolve_face_by_anchor(port, state_version, near, node_id=None):
     return idx, {"face_index": idx, "coplanar_candidates": len(matches)}
 
 
+def resolve_surface_face_by_anchor(port, state_version, near, node_id=None):
+    """Resolve a face anchor on ANY face (planar OR curved, e.g. cylindrical faces for sketch_on_face).
+
+    1. Tries planar plane-containment matching first (exact same rule as ``resolve_face_by_anchor``).
+    2. When no planar face matches, checks non-planar faces: for cylinders (``axis`` + ``radius``
+       + ``origin``/``point``) matches exact radial distance to the cylinder surface within 0.5 mm;
+       for general curved faces matches nearest representative ``point`` within 1.0 mm.
+    """
+    step = "resolve_surface_face_by_anchor"
+    try:
+        return resolve_face_by_anchor(port, state_version, near, node_id=node_id)
+    except FeatureError as exc:
+        if exc.code != "REFERENCE_UNRESOLVED":
+            raise
+
+    data = _analyze_payload(port, state_version, "faces", node_id, step)
+    cyl_matches = []
+    curved_matches = []
+    for f in data.get("faces") or []:
+        if f.get("planar"):
+            continue
+        idx = int(f.get("i", -1))
+        if idx < 0:
+            continue
+        axis = f.get("axis")
+        rad = f.get("radius")
+        origin = f.get("origin") or f.get("point")
+        if (isinstance(axis, list) and len(axis) >= 3 and isinstance(origin, list) and len(origin) >= 3
+                and isinstance(rad, (int, float)) and not isinstance(rad, bool) and float(rad) > 0.0):
+            ax = _unit((float(axis[0]), float(axis[1]), float(axis[2])))
+            if ax is not None:
+                v = (near[0] - float(origin[0]), near[1] - float(origin[1]), near[2] - float(origin[2]))
+                along = v[0] * ax[0] + v[1] * ax[1] + v[2] * ax[2]
+                perp_sq = max(0.0, v[0] * v[0] + v[1] * v[1] + v[2] * v[2] - along * along)
+                surf_err = abs(math.sqrt(perp_sq) - float(rad))
+                if surf_err <= 5e-4:
+                    p_rep = f.get("point") or origin
+                    cyl_matches.append((surf_err, _dist3(near, p_rep), idx))
+                    continue
+        p = f.get("point")
+        if isinstance(p, list) and len(p) >= 3:
+            d = _dist3(near, p)
+            if d <= 1e-3:
+                curved_matches.append((d, idx))
+
+    if cyl_matches:
+        cyl_matches.sort(key=lambda m: (m[0], m[1]))
+        idx = cyl_matches[0][2]
+        return idx, {"face_index": idx, "surface_match": "cylinder"}
+    if curved_matches:
+        curved_matches.sort(key=lambda m: m[0])
+        idx = curved_matches[0][1]
+        return idx, {"face_index": idx, "surface_match": "curved_point"}
+    raise FeatureError("no planar or curved face matches anchor point %s" % (list(near),),
+                       code="REFERENCE_UNRESOLVED", node_id=node_id, step=step)
+
+
 _DATUM_AXIS = {"front": (0.0, 0.0, 1.0), "top": (0.0, 1.0, 0.0), "right": (1.0, 0.0, 0.0)}
 
 

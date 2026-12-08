@@ -6,14 +6,43 @@ from pathlib import Path
 ATTACHMENT_RE = re.compile(r"^sha256:([0-9a-fA-F]{64})$", re.IGNORECASE)
 SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 
-# DSH keeps image attachments under objects/ and every other upload (a PDF) under file-objects/.
+# DSH keeps image attachments under objects/ and every other upload (a PDF or DXF) under file-objects/.
 ATTACHMENT_STORES = ("objects", "file-objects")
+
+_DXF_HEADER_WINDOW = 1024
+_BINARY_DXF_HEADER = b"AutoCAD Binary DXF"
+_ASCII_DXF_HEADER_RE = re.compile(
+    rb"^\s*(?:999[ \t]*\r?\n[^\r\n]*\r?\n\s*)*0[ \t]*\r?\n[ \t]*SECTION[ \t]*\r?\n"
+    rb"[ \t]*2[ \t]*\r?\n[ \t]*(?:HEADER|CLASSES|TABLES|BLOCKS|ENTITIES|OBJECTS)\b"
+)
+
+
+def is_dxf(path):
+    """Return True if `path` is a DXF drawing (by .dxf suffix, or header sniff when extensionless)."""
+    p = Path(path)
+    suffix = p.suffix.lower()
+    if suffix == ".dxf":
+        return True
+    if suffix:
+        return False
+    try:
+        with open(p, "rb") as handle:
+            head = handle.read(_DXF_HEADER_WINDOW)
+    except OSError:
+        return False
+    if head.startswith(_BINARY_DXF_HEADER):
+        return True
+    if head.startswith(b"\xef\xbb\xbf"):
+        head = head[3:]
+    return bool(_ASCII_DXF_HEADER_RE.match(head))
 
 
 def resolve_image_path(image_path, workspace_root=None):
     text = (image_path or "").strip()
     if not text:
-        raise RuntimeError("MISSING_PARAMETER: image_path is required (a local image or PDF path, or sha256 attachment id).")
+        raise RuntimeError(
+            "MISSING_PARAMETER: image_path is required (a local image, PDF, or DXF path, or sha256 attachment id)."
+        )
     match = ATTACHMENT_RE.fullmatch(text)
     if text.lower().startswith("sha256:"):
         if not match:

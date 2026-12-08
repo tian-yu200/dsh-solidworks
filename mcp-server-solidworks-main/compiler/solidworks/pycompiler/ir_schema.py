@@ -38,6 +38,7 @@ import re
 import traceback
 
 from . import contours
+from . import geometry_solver
 from . import thread_table
 
 
@@ -94,10 +95,10 @@ MATE_ALIGNMENTS = frozenset(("aligned", "anti_aligned", "closest"))
 ANCHOR_KINDS_FACE = frozenset(("plane", "cylinder", "cone", "sphere"))
 ANCHOR_KINDS_EDGE = frozenset(("line", "circle"))
 ANCHOR_KINDS = ANCHOR_KINDS_FACE | ANCHOR_KINDS_EDGE
-NODE_TYPES = frozenset(("box", "sketch", "extrude", "revolve", "sweep", "helix", "rib", "hole", "fillet",
-                        "chamfer", "shell", "draft", "loft", "linear_pattern", "circular_pattern",
-                        "sheet_metal", "sketched_bend", "mirror", "edge_flange",
-                        "cosmetic_thread")) \
+NODE_TYPES = frozenset(("box", "sketch", "extrude", "revolve", "sweep", "helix", "projected_curve",
+                        "rib", "hole", "fillet", "chamfer", "shell", "draft", "loft",
+                        "linear_pattern", "circular_pattern", "sheet_metal", "sketched_bend",
+                        "mirror", "edge_flange", "cosmetic_thread")) \
     | ASSEMBLY_NODE_TYPES
 PROFILE_KINDS = frozenset(("rectangle", "circle", "line", "arc", "ellipse", "spline", "fillet",
                            "slot", "rounded_rect"))
@@ -111,14 +112,17 @@ EXTRUDE_ENDS = frozenset(("blind", "through_all", "up_to_surface", "mid_plane"))
 # normal is that axis; 'flip' patterns toward the negative axis).
 PATTERN_DIRECTIONS = frozenset(("x", "y", "z"))
 BODY_PRODUCERS = frozenset(("box", "extrude", "revolve", "sweep"))  # node types whose body a 'hole' may reference
-SWEEP_PATH_PRODUCERS = frozenset(("sketch", "helix"))
+SWEEP_PATH_PRODUCERS = frozenset(("sketch", "helix", "projected_curve"))
+LOFT_GUIDE_PRODUCERS = frozenset(("sketch", "projected_curve", "helix"))
+PROJECTED_CURVE_MODES = frozenset(("sketch_on_sketch", "sketch_on_face"))
 HELIX_MODES = frozenset(("constant", "variable"))
 HELIX_DEFINED_BY = frozenset(("pitch_and_revolution", "height_and_revolution", "height_and_pitch", "spiral"))
 # Node types that CREATE a named feature — valid seeds for a linear/circular pattern / mirror
 # (the compiler substitutes the seed's runtime-created feature name). Patterns themselves are
 # producers too: a grid composes as a pattern OF a pattern (the D2-less linear tool).
-FEATURE_PRODUCERS = frozenset(("box", "extrude", "revolve", "sweep", "helix", "rib", "hole", "fillet", "chamfer",
-                               "shell", "draft", "loft", "linear_pattern", "circular_pattern", "sheet_metal",
+FEATURE_PRODUCERS = frozenset(("box", "extrude", "revolve", "sweep", "helix", "projected_curve",
+                               "rib", "hole", "fillet", "chamfer", "shell", "draft", "loft",
+                               "linear_pattern", "circular_pattern", "sheet_metal",
                                "sketched_bend", "mirror", "edge_flange", "cosmetic_thread"))
 CHAMFER_TYPES = frozenset(("distance_angle", "distance_distance"))
 # Face draft (InsertMultiFaceDraft): angle is RADIANS in [1e-4, pi/2] on both the IR and the
@@ -1023,6 +1027,46 @@ def _validate(graph):
                             prev_h = float(ht)
                             prev_p = float(pt)
 
+        elif ntype == "projected_curve":
+            # 3D reference curve by intersecting projections of two 2D sketches (sketch_on_sketch)
+            # or projecting a 2D sketch onto one or more faces (sketch_on_face).
+            mode = node.get("mode", "sketch_on_sketch")
+            if mode not in PROJECTED_CURVE_MODES:
+                errors.append("%s: 'mode' must be one of %s (got %r)."
+                              % (label, sorted(PROJECTED_CURVE_MODES), mode))
+            if node.get("reverse") is not None and not isinstance(node.get("reverse"), bool):
+                errors.append("%s: 'reverse' must be a boolean." % label)
+            if mode == "sketch_on_sketch":
+                if node.get("sketch") is not None or node.get("faces") is not None:
+                    errors.append("%s: 'sketch'/'faces' belong to mode='sketch_on_face', not 'sketch_on_sketch'." % label)
+                sketches = node.get("sketches")
+                if not isinstance(sketches, list) or len(sketches) != 2:
+                    errors.append("%s: mode='sketch_on_sketch' requires 'sketches' with exactly 2 earlier sketch node ids." % label)
+                else:
+                    s0, s1 = sketches[0], sketches[1]
+                    for idx_s, sid in enumerate(sketches):
+                        if not isinstance(sid, str) or not sid:
+                            errors.append("%s: sketches[%d] must be a non-empty sketch node id." % (label, idx_s))
+                        elif seen.get(sid) != "sketch":
+                            errors.append("%s: sketches[%d] '%s' must reference an earlier sketch node." % (label, idx_s, sid))
+                    if isinstance(s0, str) and isinstance(s1, str) and s0 and s0 == s1:
+                        errors.append("%s: sketches[0] and sketches[1] must be two DIFFERENT sketch nodes." % label)
+            elif mode == "sketch_on_face":
+                if node.get("sketches") is not None:
+                    errors.append("%s: 'sketches' belongs to mode='sketch_on_sketch', not 'sketch_on_face'." % label)
+                sk = node.get("sketch")
+                if not isinstance(sk, str) or not sk:
+                    errors.append("%s: mode='sketch_on_face' requires 'sketch' (earlier sketch node id)." % label)
+                elif seen.get(sk) != "sketch":
+                    errors.append("%s: 'sketch' must reference an earlier sketch node (got '%s')." % (label, sk))
+                faces = node.get("faces")
+                if not isinstance(faces, list) or len(faces) == 0:
+                    errors.append("%s: mode='sketch_on_face' requires 'faces' as a non-empty array of face anchors ({near:[x,y,z], hint?})." % label)
+                else:
+                    for j, f in enumerate(faces):
+                        if not isinstance(f, dict) or not _is_point3(f.get("near")):
+                            errors.append("%s.faces[%d]: 'near' must be a 3D point [x, y, z] in meters." % (label, j))
+
         elif ntype == "sweep":
             # Swept solid (boss or cut): profile is EITHER an immediately preceding sketch node
             # (`sketch`) OR a built-in circular cross-section (`circular_profile_diameter`, ideal
@@ -1047,10 +1091,10 @@ def _validate(graph):
 
             path = node.get("path")
             if not isinstance(path, str) or not path:
-                errors.append("%s: 'path' (id of an EARLIER sketch or helix node holding the sweep path) "
+                errors.append("%s: 'path' (id of an EARLIER sketch, helix, or projected_curve node holding the sweep path) "
                               "is required." % label)
             elif seen.get(path) not in SWEEP_PATH_PRODUCERS:
-                errors.append("%s: 'path' must reference an earlier sketch or helix node (got '%s')." % (label, path))
+                errors.append("%s: 'path' must reference an earlier sketch, helix, or projected_curve node (got '%s')." % (label, path))
             elif sk is not None and path == sk:
                 errors.append("%s: 'path' and 'sketch' (profile) must be two DIFFERENT sketch nodes." % label)
             elif (sk is not None and seen.get(path) == "sketch"
@@ -1311,8 +1355,12 @@ def _validate(graph):
                     errors.append("%s: 'profile' must be a non-empty array of primitives (the ORIGINAL "
                                   "profile sketch's segments, original 2D coords)." % label)
                 else:
+                    before = len(errors)
                     for j, prim in enumerate(profile):
                         _check_profile_prim(prim, "%s.profile[%d]" % (label, j), errors)
+                    if len(errors) == before:
+                        errors.extend("%s: %s" % (label, problem)
+                                      for problem in contours.resolve_fillets(profile)[1])
                 if node.get("radius") is not None and not _is_pos_number(node.get("radius")):
                     errors.append("%s: 'radius' must be a positive number (meters); OMIT it to use the "
                                   "sheet's default bend radius." % label)
@@ -1413,10 +1461,13 @@ def _validate(graph):
                             errors.append("%s: anchor.radius must be a positive number when present." % swhere)
 
         elif ntype == "loft":
-            # Multi-profile boss loft with optional guide curves and start/end tangency.
-            # Unlike extrude/revolve/rib, profile and guide sketches are selected BY NAME,
-            # so they only need to be EARLIER sketch nodes. Guide sketches are open curves
-            # (each in its own sketch) and are NOT required to be closed contours.
+            # Multi-profile boss or cut loft with optional guide curves (2D sketch or 3D curve)
+            # and start/end tangency. Profile and guide nodes are selected BY NAME, so they only
+            # need to be earlier nodes.
+            op_loft = node.get("operation", "boss")
+            if op_loft not in ("boss", "cut"):
+                errors.append("%s: 'operation' must be 'boss' or 'cut' (got %r; omit for boss)."
+                              % (label, node.get("operation")))
             profiles = node.get("profiles")
             profile_set = set()
             if not isinstance(profiles, list) or len(profiles) < 2:
@@ -1433,18 +1484,19 @@ def _validate(graph):
             guides = node.get("guides")
             if guides is not None:
                 if not isinstance(guides, list):
-                    errors.append("%s: 'guides' must be an array of earlier open sketch node ids." % label)
+                    errors.append("%s: 'guides' must be an array of earlier open sketch or 3D curve node ids." % label)
                 else:
                     seen_guides = set()
                     for gid in guides:
                         if not isinstance(gid, str) or not gid:
-                            errors.append("%s: each guide must be a sketch node id (non-empty string)." % label)
-                        elif seen.get(gid) != "sketch":
-                            errors.append("%s: guide '%s' must reference an earlier sketch node." % (label, gid))
+                            errors.append("%s: each guide must be a node id (non-empty string)." % label)
+                        elif seen.get(gid) not in LOFT_GUIDE_PRODUCERS:
+                            errors.append("%s: guide '%s' must reference an earlier %s node."
+                                          % (label, gid, "/".join(sorted(LOFT_GUIDE_PRODUCERS))))
                         elif gid in profile_set:
                             errors.append("%s: guide '%s' cannot reuse a sketch already listed in 'profiles'." % (label, gid))
                         elif gid in seen_guides:
-                            errors.append("%s: duplicate guide sketch '%s'." % (label, gid))
+                            errors.append("%s: duplicate guide '%s'." % (label, gid))
                         else:
                             seen_guides.add(gid)
             for tfield in ("start_tangency", "end_tangency"):
@@ -1454,18 +1506,28 @@ def _validate(graph):
                                   % (label, tfield, tval, sorted(LOFT_TANGENCIES)))
             for lfield in ("start_tangent_length", "end_tangent_length"):
                 lval = node.get(lfield)
-                if lval is not None and (not _is_pos_number(lval) or float(lval) > 10.0):
-                    errors.append("%s: '%s' must be a finite number in (0, 10] (got %r)."
-                                  % (label, lfield, lval))
+                if lval is not None:
+                    if op_loft == "cut":
+                        errors.append("%s: '%s' is not supported for loft operation='cut' (InsertCutBlend does not expose tangent length)."
+                                      % (label, lfield))
+                    elif not _is_pos_number(lval) or float(lval) > 10.0:
+                        errors.append("%s: '%s' must be a finite number in (0, 10] (got %r)."
+                                      % (label, lfield, lval))
             ginf = node.get("guide_influence")
-            if ginf is not None and ginf not in LOFT_GUIDE_INFLUENCES:
-                errors.append("%s: 'guide_influence' %r unsupported (one of %s)."
-                              % (label, ginf, sorted(LOFT_GUIDE_INFLUENCES)))
+            if ginf is not None:
+                if op_loft == "cut":
+                    errors.append("%s: 'guide_influence' is not supported for loft operation='cut' (InsertCutBlend does not expose guide_influence)."
+                                  % label)
+                elif ginf not in LOFT_GUIDE_INFLUENCES:
+                    errors.append("%s: 'guide_influence' %r unsupported (one of %s)."
+                                  % (label, ginf, sorted(LOFT_GUIDE_INFLUENCES)))
 
         if nid:
             seen[nid] = ntype
 
     errors.extend(_check_contour_closure(nodes))
+    errors.extend(geometry_solver.check_projected_curve_intersections(nodes))
+    errors.extend(geometry_solver.check_loft_guide_intersections(nodes))
     return errors
 
 
@@ -1810,12 +1872,47 @@ def _check_profile_prim(prim, label, errors):
             if not _is_number(prim.get(k)):
                 errors.append("%s: line '%s' must be a number (exact 2D sketch coords, meters)." % (label, k))
     elif kind == "arc":
-        for k in ("cx", "cy", "x1", "y1", "x2", "y2"):
-            if not _is_number(prim.get(k)):
-                errors.append("%s: arc '%s' must be a number (exact 2D sketch coords, meters)." % (label, k))
-        if prim.get("dir") not in (1, -1):
-            errors.append("%s: arc 'dir' must be 1 (CCW) or -1 (CW) — centre+start+end alone "
-                          "describe two arcs." % label)
+        has_center = prim.get("cx") is not None or prim.get("cy") is not None
+        has_radius = prim.get("radius") is not None
+        has_mid = prim.get("xm") is not None or prim.get("ym") is not None
+        modes = sum(1 for flag in (has_center, has_radius, has_mid) if flag)
+        if modes > 1:
+            errors.append(
+                "%s: arc must use exactly ONE parameterization — center (cx, cy, dir), "
+                "radius (radius, dir[, large_arc]), or 3-point (xm, ym) — do not mix them."
+                % label
+            )
+        elif has_radius:
+            for k in ("x1", "y1", "x2", "y2"):
+                if not _is_number(prim.get(k)):
+                    errors.append("%s: arc '%s' must be a number (exact 2D sketch coords, meters)." % (label, k))
+            if not _is_pos_number(prim.get("radius")):
+                errors.append("%s: arc 'radius' must be a positive number (meters)." % label)
+            if isinstance(prim.get("dir"), bool) or prim.get("dir") not in (1, -1):
+                errors.append("%s: arc 'dir' must be 1 (CCW) or -1 (CW) — endpoints+radius alone "
+                              "describe two arcs." % label)
+            if prim.get("large_arc") is not None and not isinstance(prim.get("large_arc"), bool):
+                errors.append("%s: arc 'large_arc' must be a boolean (false = minor arc <= 180 deg, "
+                              "true = major arc > 180 deg)." % label)
+        elif has_mid:
+            for k in ("x1", "y1", "xm", "ym", "x2", "y2"):
+                if not _is_number(prim.get(k)):
+                    errors.append("%s: 3-point arc '%s' must be a number (exact 2D sketch coords, meters)." % (label, k))
+            if prim.get("dir") is not None and (isinstance(prim.get("dir"), bool) or prim.get("dir") not in (1, -1)):
+                errors.append("%s: arc 'dir' must be 1 (CCW) or -1 (CW) when present." % label)
+            if prim.get("large_arc") is not None:
+                errors.append("%s: arc 'large_arc' applies only to radius-parameterized arcs, "
+                              "not 3-point (xm, ym)." % label)
+        else:
+            for k in ("cx", "cy", "x1", "y1", "x2", "y2"):
+                if not _is_number(prim.get(k)):
+                    errors.append("%s: arc '%s' must be a number (exact 2D sketch coords, meters)." % (label, k))
+            if isinstance(prim.get("dir"), bool) or prim.get("dir") not in (1, -1):
+                errors.append("%s: arc 'dir' must be 1 (CCW) or -1 (CW) — centre+start+end alone "
+                              "describe two arcs." % label)
+            if prim.get("large_arc") is not None:
+                errors.append("%s: arc 'large_arc' applies only to radius-parameterized arcs, "
+                              "not center (cx, cy)." % label)
     elif kind == "fillet":
         # 2026-11-09: rounds the corner between its two list neighbours with an exact tangent arc
         # (contours.resolve_fillets); the planner gives only the radius the drawing states.
